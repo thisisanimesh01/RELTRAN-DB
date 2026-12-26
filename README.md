@@ -4,6 +4,9 @@
 
 ## Implemented Features
 
+- **Engineering Validation & Benchmarks (P1-M5)**:
+  - Audited for UB, leaks, integer overflow, bounds checks, and portability.
+  - Added `reltran_bench` microbenchmark for CRC32C, serialization, and `DiskManager` page I/O.
 - **Page Abstraction & Disk Manager (P1-M4)**:
   - 4096-byte `Page` abstraction with 24-byte header and CRC32C integrity checks.
   - `DiskManager` for database file creation/reopening, page allocation, read/write, sync, and corruption/truncation detection.
@@ -49,8 +52,8 @@ Run the CLI binary:
 
 ## Development Status
 
-- **Current Phase**: Phase 1 — Core Architecture and Engineering Foundation
-- **Active Milestone**: P1-M4 (Page abstraction and disk manager)
+- **Current Phase**: Phase 1 — Core Architecture and Engineering Foundation (Complete)
+- **Active Milestone**: Phase 1 complete (P1-M1 through P1-M5)
 
 ## Known Limitations
 

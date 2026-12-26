@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P1-M5)
+- Phase 1 engineering audit: added strict `PageType` validation in `Page::ValidateAndLoadHeader`.
+- Added regression tests for invalid `PageType` and directory-open error handling.
+- Added lightweight storage and serialization benchmark (`benchmarks/storage_bench.cpp`, `reltran_bench`).
+
 ### Added (P1-M4)
 - 4096-byte `Page` abstraction with 24-byte little-endian header and CRC32C checksums (`page.hpp`, `page.cpp`).
 - `DiskManager` with database file header, checked `PageId`-to-offset mapping, page allocation, reading, writing, synchronization, reopening, and corruption/truncation detection (`disk_manager.hpp`, `disk_manager.cpp`).

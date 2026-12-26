@@ -225,6 +225,16 @@ TEST(DiskManagerTest, RejectsInvalidOperationsAndCorruptedFiles) {
     ASSERT_TRUE(fh.value().WriteExact(FileOffset(24), byte_buf).ok());
   }
   EXPECT_EQ(DiskManager::Open(db.path).error().code(), ErrorCode::kChecksumMismatch);
+
+  // Opening a directory fails cleanly.
+  EXPECT_FALSE(DiskManager::Open(std::filesystem::temp_directory_path()).ok());
+}
+
+TEST(PageTest, RejectsInvalidPageTypeEvenWithValidChecksum) {
+  Page page(kDefaultPageSize);
+  page.Reset(PageId(1), static_cast<PageType>(250));
+  ASSERT_TRUE(page.FinalizeHeader().ok());
+  EXPECT_EQ(page.ValidateAndLoadHeader(PageId(1)).code(), ErrorCode::kCorruptedData);
 }
 
 }  // namespace

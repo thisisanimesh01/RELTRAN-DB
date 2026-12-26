@@ -12,6 +12,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(RELTRAN_BUILD_TESTS "Build RelTran-DB unit and integration tests" ON)
+option(RELTRAN_BUILD_BENCHMARKS "Build RelTran-DB microbenchmarks" ON)
 option(RELTRAN_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(RELTRAN_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
 
@@ -74,6 +75,16 @@ target_link_libraries(reltran_cli
   PRIVATE
     reltran_core
 )
+
+if(RELTRAN_BUILD_BENCHMARKS)
+  add_executable(reltran_bench
+    benchmarks/storage_bench.cpp
+  )
+  target_link_libraries(reltran_bench
+    PRIVATE
+      reltran_core
+  )
+endif()
 
 if(RELTRAN_BUILD_TESTS)
   enable_testing()
