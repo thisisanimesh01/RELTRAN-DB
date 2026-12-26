@@ -4,6 +4,12 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P1-M3)
+- CRC32C (Castagnoli) checksum implementation (`checksum.hpp`, `checksum.cpp`).
+- Portable little-endian `BinaryWriter`, `SpanWriter`, `BinaryReader`, and `FileMetadata` (`serialization.hpp`, `serialization.cpp`).
+- RAII `FileHandle` with POSIX `pread`/`pwrite`, `EINTR` & partial I/O handling, `fsync`/`F_FULLFSYNC`, and structured errno mapping (`file_io.hpp`, `file_io.cpp`).
+- Unit tests in `tests/serialization_io_test.cpp`.
+
 ### Added (P1-M2)
 - Strongly typed identifiers (`PageId`, `SlotId`, `RecordId`, `TxnId`, `TableId`, `IndexId`, `Lsn`, `FileOffset`).
 - Structured `ErrorCode`, `Error`, `Status`, and `Result<T>` error handling.
