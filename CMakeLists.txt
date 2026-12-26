@@ -1,0 +1,96 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(RelTranDB
+  VERSION 0.1.0
+  DESCRIPTION "Relational Transactional Database Engine in Modern C++20"
+  LANGUAGES CXX
+)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(RELTRAN_BUILD_TESTS "Build RelTran-DB unit and integration tests" ON)
+option(RELTRAN_ENABLE_ASAN "Enable AddressSanitizer" OFF)
+option(RELTRAN_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
+
+add_library(reltran_compile_options INTERFACE)
+target_compile_features(reltran_compile_options INTERFACE cxx_std_20)
+
+if(MSVC)
+  target_compile_options(reltran_compile_options INTERFACE /W4 /WX)
+else()
+  target_compile_options(reltran_compile_options INTERFACE
+    -Wall
+    -Wextra
+    -Wpedantic
+    -Wconversion
+    -Wsign-conversion
+    -Werror
+  )
+endif()
+
+if(RELTRAN_ENABLE_ASAN)
+  target_compile_options(reltran_compile_options INTERFACE -fsanitize=address -fno-omit-frame-pointer)
+  target_link_options(reltran_compile_options INTERFACE -fsanitize=address)
+endif()
+
+if(RELTRAN_ENABLE_UBSAN)
+  target_compile_options(reltran_compile_options INTERFACE -fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  target_link_options(reltran_compile_options INTERFACE -fsanitize=undefined -fno-sanitize-recover=all)
+endif()
+
+add_library(reltran_core STATIC
+  src/version.cpp
+)
+
+target_include_directories(reltran_core
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
+target_link_libraries(reltran_core
+  PUBLIC
+    reltran_compile_options
+)
+
+add_executable(reltran_cli
+  src/main.cpp
+)
+
+set_target_properties(reltran_cli PROPERTIES OUTPUT_NAME reltran)
+
+target_link_libraries(reltran_cli
+  PRIVATE
+    reltran_core
+)
+
+if(RELTRAN_BUILD_TESTS)
+  enable_testing()
+  include(FetchContent)
+  FetchContent_Declare(
+    googletest
+    URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(googletest)
+  include(GoogleTest)
+
+  add_executable(reltran_tests
+    tests/version_test.cpp
+  )
+
+  target_link_libraries(reltran_tests
+    PRIVATE
+      reltran_core
+      GTest::gtest_main
+  )
+
+  gtest_discover_tests(reltran_tests
+    DISCOVERY_TIMEOUT 30
+  )
+endif()
