@@ -4,6 +4,10 @@
 
 ## Implemented Features
 
+- **Binary Serialization & Persistent File I/O (P1-M3)**:
+  - CRC32C (Castagnoli) checksums.
+  - Portable little-endian `BinaryWriter`, `SpanWriter`, `BinaryReader`, and versioned `FileMetadata`.
+  - RAII `FileHandle` with offset-based `pread`/`pwrite`, partial I/O handling, and `Sync()`.
 - **Core Types, Errors & Configuration (P1-M2)**:
   - Strongly typed IDs (`PageId`, `SlotId`, `RecordId`, `TxnId`, `TableId`, `IndexId`, `Lsn`, `FileOffset`).
   - `ErrorCode`, `Error`, `Status`, and `Result<T>`.
@@ -43,7 +47,7 @@ Run the CLI binary:
 ## Development Status
 
 - **Current Phase**: Phase 1 — Core Architecture and Engineering Foundation
-- **Active Milestone**: P1-M2 (Core types, errors and configuration)
+- **Active Milestone**: P1-M3 (Binary serialization and persistent file I/O)
 
 ## Known Limitations
 
