@@ -76,6 +76,10 @@ Status Page::ValidateAndLoadHeader(PageId expected_id) {
   if (expected_id.IsValid() && loaded_id != expected_id) {
     return Status::Err(ErrorCode::kCorruptedData, "page ID mismatch on disk");
   }
+  if (ptype.value() == static_cast<std::uint8_t>(PageType::kInvalid) ||
+      ptype.value() > static_cast<std::uint8_t>(PageType::kFreeList)) {
+    return Status::Err(ErrorCode::kCorruptedData, "invalid page_type in page header");
+  }
   if (free_off.value() < kHeaderSize || free_off.value() > data_.size()) {
     return Status::Err(ErrorCode::kCorruptedData, "page free_space_offset out of bounds");
   }
