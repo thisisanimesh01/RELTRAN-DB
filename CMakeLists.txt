@@ -42,6 +42,9 @@ if(RELTRAN_ENABLE_UBSAN)
 endif()
 
 add_library(reltran_core STATIC
+  src/config.cpp
+  src/error.cpp
+  src/logger.cpp
   src/version.cpp
 )
 
@@ -81,6 +84,7 @@ if(RELTRAN_BUILD_TESTS)
   include(GoogleTest)
 
   add_executable(reltran_tests
+    tests/core_types_test.cpp
     tests/version_test.cpp
   )
 

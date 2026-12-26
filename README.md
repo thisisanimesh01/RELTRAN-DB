@@ -4,6 +4,11 @@
 
 ## Implemented Features
 
+- **Core Types, Errors & Configuration (P1-M2)**:
+  - Strongly typed IDs (`PageId`, `SlotId`, `RecordId`, `TxnId`, `TableId`, `IndexId`, `Lsn`, `FileOffset`).
+  - `ErrorCode`, `Error`, `Status`, and `Result<T>`.
+  - Checked arithmetic (`CheckedAdd`, `CheckedSub`, `CheckedMul`, `CheckedCast`).
+  - `DatabaseConfig`, `ResourceLimits`, input validation, and thread-safe `Logger`.
 - **Build & Test Foundation (P1-M1)**:
   - C++20 CMake + Ninja build configuration with Debug, Release, and ASan/UBSan presets.
   - `reltran_core` static library and `reltran` CLI version-reporting binary (`reltran --version`).
@@ -38,7 +43,7 @@ Run the CLI binary:
 ## Development Status
 
 - **Current Phase**: Phase 1 — Core Architecture and Engineering Foundation
-- **Active Milestone**: P1-M1 (Repository architecture and specification)
+- **Active Milestone**: P1-M2 (Core types, errors and configuration)
 
 ## Known Limitations
 
