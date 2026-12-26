@@ -90,5 +90,7 @@ if(RELTRAN_BUILD_TESTS)
       GTest::gtest_main
   )
 
-  gtest_discover_tests(reltran_tests)
+  gtest_discover_tests(reltran_tests
+    DISCOVERY_TIMEOUT 30
+  )
 endif()
