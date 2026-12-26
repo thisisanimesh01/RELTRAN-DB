@@ -34,7 +34,7 @@ constexpr T ReadLittleEndianFromSpan(std::span<const std::byte> src) noexcept {
   using U = std::make_unsigned_t<T>;
   U uval = 0;
   for (std::size_t i = 0; i < sizeof(T); ++i) {
-    uval |= static_cast<U>(static_cast<std::uint8_t>(src[i])) << (i * 8U);
+    uval = static_cast<U>(uval | (static_cast<U>(static_cast<std::uint8_t>(src[i])) << (i * 8U)));
   }
   return static_cast<T>(uval);
 }
