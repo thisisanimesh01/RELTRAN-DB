@@ -4,6 +4,9 @@
 
 ## Implemented Features
 
+- **Page Abstraction & Disk Manager (P1-M4)**:
+  - 4096-byte `Page` abstraction with 24-byte header and CRC32C integrity checks.
+  - `DiskManager` for database file creation/reopening, page allocation, read/write, sync, and corruption/truncation detection.
 - **Binary Serialization & Persistent File I/O (P1-M3)**:
   - CRC32C (Castagnoli) checksums.
   - Portable little-endian `BinaryWriter`, `SpanWriter`, `BinaryReader`, and versioned `FileMetadata`.
@@ -47,7 +50,7 @@ Run the CLI binary:
 ## Development Status
 
 - **Current Phase**: Phase 1 — Core Architecture and Engineering Foundation
-- **Active Milestone**: P1-M3 (Binary serialization and persistent file I/O)
+- **Active Milestone**: P1-M4 (Page abstraction and disk manager)
 
 ## Known Limitations
 

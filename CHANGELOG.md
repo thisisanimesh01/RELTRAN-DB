@@ -4,6 +4,12 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P1-M4)
+- 4096-byte `Page` abstraction with 24-byte little-endian header and CRC32C checksums (`page.hpp`, `page.cpp`).
+- `DiskManager` with database file header, checked `PageId`-to-offset mapping, page allocation, reading, writing, synchronization, reopening, and corruption/truncation detection (`disk_manager.hpp`, `disk_manager.cpp`).
+- Documented database file and page formats in `docs/STORAGE_FORMAT.md`.
+- Unit and cross-process persistence tests in `tests/disk_manager_test.cpp`.
+
 ### Added (P1-M3)
 - CRC32C (Castagnoli) checksum implementation (`checksum.hpp`, `checksum.cpp`).
 - Portable little-endian `BinaryWriter`, `SpanWriter`, `BinaryReader`, and `FileMetadata` (`serialization.hpp`, `serialization.cpp`).
