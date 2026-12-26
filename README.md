@@ -1,10 +1,49 @@
 # RelTran-DB
 
-**Relational Transactional Database** — an original, high-performance relational transactional database engine built from scratch in Modern C++20.
+**RelTran-DB** (Relational Transactional Database) is an original relational transactional database engine built from scratch in Modern C++20.
 
-## Status
+## Implemented Features
 
-Phase 1 (Core Architecture and Engineering Foundation) is in progress.
+- **Build & Test Foundation (P1-M1)**:
+  - C++20 CMake + Ninja build configuration with Debug, Release, and ASan/UBSan presets.
+  - `reltran_core` static library and `reltran` CLI version-reporting binary (`reltran --version`).
+  - GoogleTest unit test suite.
+  - GitHub Actions CI for Linux (Debug/Release, ASan/UBSan) and macOS (Debug/Release).
+
+## Architecture
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module responsibilities and dependency boundaries, and [docs/ROADMAP.md](docs/ROADMAP.md) for the seven-phase development plan.
+
+## Build Instructions
+
+```bash
+cmake --preset debug
+cmake --build --preset debug
+```
+
+For Release or ASan/UBSan builds, substitute `release` or `asan-ubsan` for `debug`.
+
+## Test Instructions
+
+```bash
+ctest --preset debug
+```
+
+Run the CLI binary:
+
+```bash
+./build/debug/reltran --version
+```
+
+## Development Status
+
+- **Current Phase**: Phase 1 — Core Architecture and Engineering Foundation
+- **Active Milestone**: P1-M1 (Repository architecture and specification)
+
+## Known Limitations
+
+- Only the build foundation and version reporting are currently implemented.
+- Core types, binary serialization, disk manager, buffer pool, B+ tree, SQL engine, MVCC, WAL, and TCP networking are not yet implemented.
 
 ## License
 
