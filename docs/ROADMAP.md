@@ -5,8 +5,8 @@ Seven phases, 47 milestones.
 ## Phase 1: Core Architecture and Engineering Foundation
 - [x] **P1-M1**: Repository architecture and specification
 - [x] **P1-M2**: Core types, errors and configuration
-- [ ] **P1-M3**: Binary serialization and persistent file I/O *(in progress)*
-- [ ] **P1-M4**: Page abstraction and disk manager
+- [x] **P1-M3**: Binary serialization and persistent file I/O
+- [ ] **P1-M4**: Page abstraction and disk manager *(in progress)*
 - [ ] **P1-M5**: Engineering validation
 
 ## Phase 2: Storage Engine, Indexing and Buffer Management
