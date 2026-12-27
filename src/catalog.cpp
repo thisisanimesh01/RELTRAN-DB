@@ -44,6 +44,8 @@ Result<std::vector<std::byte>> EncodeIndexMetadata(const IndexMetadata& meta) {
   w.WriteU32(meta.table_id.value());
   if (const Status s = w.WriteString(meta.column_name); !s.ok()) return s.error();
   w.WriteU32(meta.root_page_id.value());
+  w.WriteU8(meta.unique ? 1U : 0U);
+  w.WriteU8(meta.is_primary_key ? 1U : 0U);
   return w.TakeBuffer();
 }
 
@@ -60,61 +62,98 @@ Result<IndexMetadata> DecodeIndexMetadata(std::span<const std::byte> bytes) {
   const auto root_page = r.ReadU32();
   if (!root_page.ok()) return root_page.error();
 
-  return IndexMetadata{IndexId(id.value()), name.value(), TableId(table_id.value()),
-                       col_name.value(), PageId(root_page.value())};
+  bool unique = true;
+  bool is_pk = false;
+  if (r.Remaining() >= 2) {
+    const auto u = r.ReadU8();
+    const auto pk = r.ReadU8();
+    if (!u.ok() || !pk.ok()) {
+      return Result<IndexMetadata>::Err(ErrorCode::kCorruptedData,
+                                        "truncated index flags in catalog");
+    }
+    unique = (u.value() != 0U);
+    is_pk = (pk.value() != 0U);
+  }
+
+  return IndexMetadata{IndexId(id.value()),
+                       name.value(),
+                       TableId(table_id.value()),
+                       col_name.value(),
+                       PageId(root_page.value()),
+                       unique,
+                       is_pk};
 }
 
 }  // namespace
 
-Result<Catalog> Catalog::Initialize(PageManager& pm) {
+Result<Catalog> Catalog::Initialize(BufferPoolManager& bpm) {
+  PageManager& pm = bpm.PageMgr();
   if (!pm.CatalogRootPage().IsValid()) {
-    const auto hdr_pid = pm.AllocatePage(PageType::kRaw);
-    if (!hdr_pid.ok()) return hdr_pid.error();
+    PageId hdr_pid = PageId::Invalid();
+    {
+      auto guard_res = bpm.NewPage(PageType::kRaw);
+      if (!guard_res.ok()) return guard_res.error();
+      hdr_pid = guard_res.value().Id();
+    }
 
-    auto t_heap = HeapTable::Create(pm);
+    auto t_heap = HeapTable::Create(bpm);
     if (!t_heap.ok()) return t_heap.error();
-    auto i_heap = HeapTable::Create(pm);
+    auto i_heap = HeapTable::Create(bpm);
     if (!i_heap.ok()) return i_heap.error();
 
-    Catalog cat(pm, hdr_pid.value(), 1, 1, std::move(t_heap.value()), std::move(i_heap.value()));
+    Catalog cat(bpm, hdr_pid, 1, 1, std::move(t_heap.value()), std::move(i_heap.value()));
     if (const Status s = cat.PersistHeader(); !s.ok()) return s.error();
-    if (const Status s = pm.SetCatalogRootPage(hdr_pid.value()); !s.ok()) return s.error();
+    if (const Status s = pm.SetCatalogRootPage(hdr_pid); !s.ok()) return s.error();
     return cat;
   }
 
   const PageId hdr_pid = pm.CatalogRootPage();
-  Page hdr_page(pm.PageSize());
-  if (const Status s = pm.Disk().ReadPage(hdr_pid, hdr_page); !s.ok()) return s.error();
-
-  BinaryReader r(hdr_page.Payload());
-  const auto next_tid = r.ReadU32();
-  const auto next_iid = r.ReadU32();
-  const auto t_root = r.ReadU32();
-  const auto i_root = r.ReadU32();
-  if (!next_tid.ok() || !next_iid.ok() || !t_root.ok() || !i_root.ok()) {
-    return Result<Catalog>::Err(ErrorCode::kCorruptedData, "truncated catalog header page");
+  std::uint32_t next_tid = 1;
+  std::uint32_t next_iid = 1;
+  PageId t_root = PageId::Invalid();
+  PageId i_root = PageId::Invalid();
+  {
+    auto guard_res = bpm.FetchPage(hdr_pid);
+    if (!guard_res.ok()) return guard_res.error();
+    BinaryReader r(guard_res.value().GetPage().Payload());
+    const auto nt = r.ReadU32();
+    const auto ni = r.ReadU32();
+    const auto tr = r.ReadU32();
+    const auto ir = r.ReadU32();
+    if (!nt.ok() || !ni.ok() || !tr.ok() || !ir.ok()) {
+      return Result<Catalog>::Err(ErrorCode::kCorruptedData, "truncated catalog header page");
+    }
+    next_tid = nt.value();
+    next_iid = ni.value();
+    t_root = PageId(tr.value());
+    i_root = PageId(ir.value());
   }
 
-  auto t_heap = HeapTable::Open(pm, PageId(t_root.value()));
+  auto t_heap = HeapTable::Open(bpm, t_root);
   if (!t_heap.ok()) return t_heap.error();
-  auto i_heap = HeapTable::Open(pm, PageId(i_root.value()));
+  auto i_heap = HeapTable::Open(bpm, i_root);
   if (!i_heap.ok()) return i_heap.error();
 
-  Catalog cat(pm, hdr_pid, next_tid.value(), next_iid.value(), std::move(t_heap.value()),
+  Catalog cat(bpm, hdr_pid, next_tid, next_iid, std::move(t_heap.value()),
               std::move(i_heap.value()));
   if (const Status s = cat.LoadEntries(); !s.ok()) return s.error();
   return cat;
 }
 
 Status Catalog::PersistHeader() {
-  Page hdr_page(pm_->PageSize());
+  auto guard_res = bpm_->FetchPage(header_page_id_);
+  if (!guard_res.ok()) return Status(guard_res.error());
+  PageGuard guard = std::move(guard_res.value());
+
+  Page& hdr_page = guard.GetPage();
   hdr_page.Reset(header_page_id_, PageType::kRaw);
   SpanWriter w(hdr_page.Payload());
   if (const Status s = w.WriteU32(next_table_id_); !s.ok()) return s;
   if (const Status s = w.WriteU32(next_index_id_); !s.ok()) return s;
   if (const Status s = w.WriteU32(tables_heap_.FirstPageId().value()); !s.ok()) return s;
   if (const Status s = w.WriteU32(indexes_heap_.FirstPageId().value()); !s.ok()) return s;
-  return pm_->Disk().WritePage(hdr_page);
+  guard.MarkDirty();
+  return Status::Ok();
 }
 
 Status Catalog::LoadEntries() {
@@ -160,7 +199,7 @@ Result<TableMetadata> Catalog::CreateTable(std::string_view name, Schema schema)
     return Result<TableMetadata>::Err(ErrorCode::kAlreadyExists, "table already exists");
   }
 
-  auto table_heap = HeapTable::Create(*pm_);
+  auto table_heap = HeapTable::Create(*bpm_);
   if (!table_heap.ok()) return table_heap.error();
 
   const TableId tid(next_table_id_++);
@@ -189,7 +228,7 @@ Status Catalog::DropTable(std::string_view name) {
     return Status::Err(ErrorCode::kInternalError, "catalog table map inconsistent");
   }
 
-  auto table_heap = HeapTable::Open(*pm_, entry_it->second.meta.first_page_id);
+  auto table_heap = HeapTable::Open(*bpm_, entry_it->second.meta.first_page_id);
   if (table_heap.ok()) {
     if (const Status s = table_heap.value().Drop(); !s.ok()) return s;
   }
@@ -228,13 +267,15 @@ std::vector<TableMetadata> Catalog::ListTables() const {
 Result<HeapTable> Catalog::OpenTable(std::string_view name) const {
   const auto meta = GetTable(name);
   if (!meta.ok()) return meta.error();
-  return HeapTable::Open(*pm_, meta.value().first_page_id);
+  return HeapTable::Open(*bpm_, meta.value().first_page_id);
 }
 
 Result<IndexMetadata> Catalog::CreateIndex(std::string_view name,
                                            std::string_view table_name,
                                            std::string_view column_name,
-                                           PageId root_page_id) {
+                                           PageId root_page_id,
+                                           bool unique,
+                                           bool is_primary_key) {
   if (const Status s = ValidateIdentifier(name); !s.ok()) return s.error();
   if (index_ids_by_name_.contains(std::string(name))) {
     return Result<IndexMetadata>::Err(ErrorCode::kAlreadyExists, "index already exists");
@@ -246,8 +287,8 @@ Result<IndexMetadata> Catalog::CreateIndex(std::string_view name,
   }
 
   const IndexId iid(next_index_id_++);
-  IndexMetadata meta{iid, std::string(name), tmeta.value().id, std::string(column_name),
-                     root_page_id};
+  IndexMetadata meta{iid,          std::string(name), tmeta.value().id, std::string(column_name),
+                     root_page_id, unique,            is_primary_key};
   const auto encoded = EncodeIndexMetadata(meta);
   if (!encoded.ok()) return encoded.error();
   const auto rid = indexes_heap_.Insert(encoded.value());

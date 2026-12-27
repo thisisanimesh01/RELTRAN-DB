@@ -46,6 +46,12 @@ BufferPoolManager::BufferPoolManager(PageManager& pm, std::size_t pool_size, std
   }
 }
 
+BufferPoolManager::~BufferPoolManager() {
+  if (pm_ != nullptr && pm_->Disk().IsOpen()) {
+    (void)FlushAllPages();
+  }
+}
+
 Result<FrameId> BufferPoolManager::AcquireVictimFrame() {
   if (!free_list_.empty()) {
     const FrameId fid = free_list_.front();

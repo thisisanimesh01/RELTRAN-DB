@@ -75,10 +75,11 @@ int main() {
   auto pm_res = reltran::PageManager::Initialize(std::move(dm_res.value()));
   if (!pm_res.ok()) return 1;
   reltran::PageManager pm = std::move(pm_res.value());
+  reltran::BufferPoolManager bpm(pm, 64, 2);
 
   // HeapTable insert + scan
   constexpr int kHeapRows = 2000;
-  auto table_res = reltran::HeapTable::Create(pm);
+  auto table_res = reltran::HeapTable::Create(bpm);
   if (!table_res.ok()) return 1;
   reltran::HeapTable table = std::move(table_res.value());
 
@@ -103,7 +104,7 @@ int main() {
 
   // BTreeIndex insert + lookup
   constexpr int kBTreeKeys = 2000;
-  auto bt_res = reltran::BTreeIndex::Create(pm);
+  auto bt_res = reltran::BTreeIndex::Create(bpm);
   if (!bt_res.ok()) return 1;
   reltran::BTreeIndex bt = std::move(bt_res.value());
 
@@ -125,7 +126,6 @@ int main() {
             << "s rate=" << (static_cast<double>(hits) / bt_get_sec) << " ops/s\n";
 
   // BufferPoolManager hot cache hit
-  reltran::BufferPoolManager bpm(pm, 64, 2);
   const reltran::PageId hot_pid = bt.RootPageId();
   constexpr int kBpmHits = 100000;
   const auto bpm_start = Clock::now();

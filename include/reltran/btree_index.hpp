@@ -1,7 +1,8 @@
 #pragma once
 
+#include "reltran/buffer_pool.hpp"
 #include "reltran/error.hpp"
-#include "reltran/page_manager.hpp"
+#include "reltran/schema.hpp"
 #include "reltran/types.hpp"
 
 #include <cstdint>
@@ -11,11 +12,19 @@
 namespace reltran {
 
 /// Disk-backed B+ tree index mapping unique int64_t keys to RecordId values.
-/// Built over PageManager using PageType::kBTreeInternal and PageType::kBTreeLeaf.
+/// Supported indexed column types: INT32 and INT64 (mapped to int64_t).
+/// Duplicate keys are explicitly rejected with ErrorCode::kAlreadyExists.
+/// All page access flows through BufferPoolManager.
 class BTreeIndex {
  public:
-  [[nodiscard]] static Result<BTreeIndex> Create(PageManager& pm);
-  [[nodiscard]] static Result<BTreeIndex> Open(PageManager& pm, PageId root_page_id);
+  [[nodiscard]] static bool IsSupportedKeyType(ColumnType type) noexcept {
+    return type == ColumnType::kInt32 || type == ColumnType::kInt64;
+  }
+
+  [[nodiscard]] static Result<std::int64_t> ExtractKey(const Value& val);
+
+  [[nodiscard]] static Result<BTreeIndex> Create(BufferPoolManager& bpm);
+  [[nodiscard]] static Result<BTreeIndex> Open(BufferPoolManager& bpm, PageId root_page_id);
 
   [[nodiscard]] Result<RecordId> Get(std::int64_t key) const;
   [[nodiscard]] Result<std::vector<std::pair<std::int64_t, RecordId>>> RangeScan(
@@ -24,14 +33,17 @@ class BTreeIndex {
   Status Insert(std::int64_t key, RecordId value);
   Status Remove(std::int64_t key);
 
+  /// Deallocates all pages owned by this B+ tree via BufferPoolManager::DeletePage.
+  Status Drop();
+
   /// Verifies all B+ tree structural, ordering, depth, and leaf-chain invariants.
   Status VerifyInvariants() const;
 
   [[nodiscard]] PageId RootPageId() const noexcept { return root_page_id_; }
 
  private:
-  BTreeIndex(PageManager& pm, PageId root_page_id) noexcept
-      : pm_(&pm), root_page_id_(root_page_id) {}
+  BTreeIndex(BufferPoolManager& bpm, PageId root_page_id) noexcept
+      : bpm_(&bpm), root_page_id_(root_page_id) {}
 
   struct LeafEntry {
     std::int64_t key;
@@ -47,12 +59,12 @@ class BTreeIndex {
   struct InternalNode {
     std::uint16_t max_keys{0};
     PageId leftmost_child{PageId::Invalid()};
-    std::vector<std::pair<std::int64_t, PageId>> entries;  // (separator_key, right_child)
+    std::vector<std::pair<std::int64_t, PageId>> entries;
   };
 
   struct PathStep {
     PageId page_id;
-    std::size_t child_index;  // 0 = leftmost_child, k+1 = entries[k].second
+    std::size_t child_index;
   };
 
   [[nodiscard]] Result<LeafNode> ReadLeaf(PageId pid) const;
@@ -68,7 +80,7 @@ class BTreeIndex {
   Status InsertIntoParent(std::vector<PathStep>& path, std::int64_t key, PageId right_child);
   Status HandleInternalUnderflow(std::vector<PathStep>& path);
 
-  PageManager* pm_;
+  BufferPoolManager* bpm_;
   PageId root_page_id_;
 };
 

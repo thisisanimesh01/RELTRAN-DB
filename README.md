@@ -73,8 +73,10 @@ Run the CLI binary:
 
 ## Known Limitations
 
-- Only the build foundation and version reporting are currently implemented.
-- Core types, binary serialization, disk manager, buffer pool, B+ tree, SQL engine, MVCC, WAL, and TCP networking are not yet implemented.
+- SQL processing, query planning/execution, MVCC transactions, WAL/crash recovery, and TCP networking are not yet implemented (scheduled for Phases 3–6).
+- `BufferPoolManager` synchronizes pool metadata (pin counts, page table, eviction), not concurrent payload reads/writes on the same `PageId`; page-level latching is deferred to Phase 4.
+- `BTreeIndex` currently indexes `INT32` and `INT64` columns with unique keys.
+- RelTran-DB is not yet ACID-compliant or production-ready.
 
 ## License
 

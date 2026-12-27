@@ -69,6 +69,7 @@ add_library(reltran_core STATIC
   src/schema.cpp
   src/serialization.cpp
   src/slotted_page.cpp
+  src/storage_engine.cpp
   src/version.cpp
 )
 

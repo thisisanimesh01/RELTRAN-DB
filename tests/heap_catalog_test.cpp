@@ -1,3 +1,4 @@
+#include "reltran/buffer_pool.hpp"
 #include "reltran/catalog.hpp"
 
 #include "reltran/heap_table.hpp"
@@ -76,8 +77,9 @@ TEST(HeapAndCatalogTest, PersistsTablesSchemasRowsAndIndexesAcrossReopen) {
     auto pm_res = PageManager::Initialize(std::move(dm.value()));
     ASSERT_TRUE(pm_res.ok());
     PageManager pm = std::move(pm_res.value());
+    BufferPoolManager bpm(pm, 32, 2);
 
-    auto cat_res = Catalog::Initialize(pm);
+    auto cat_res = Catalog::Initialize(bpm);
     ASSERT_TRUE(cat_res.ok());
     Catalog cat = std::move(cat_res.value());
 
@@ -114,7 +116,7 @@ TEST(HeapAndCatalogTest, PersistsTablesSchemasRowsAndIndexesAcrossReopen) {
     rids[5] = updated_rid.value();
 
     ASSERT_TRUE(table.Delete(rids[10]).ok());
-    ASSERT_TRUE(pm.Sync().ok());
+    ASSERT_TRUE(bpm.FlushAllPages().ok());
   }
 
   // Reopen DB and verify catalog, schema, and all 39 remaining rows.
@@ -124,8 +126,9 @@ TEST(HeapAndCatalogTest, PersistsTablesSchemasRowsAndIndexesAcrossReopen) {
     auto pm_res = PageManager::Initialize(std::move(dm.value()));
     ASSERT_TRUE(pm_res.ok());
     PageManager pm = std::move(pm_res.value());
+    BufferPoolManager bpm(pm, 32, 2);
 
-    auto cat_res = Catalog::Initialize(pm);
+    auto cat_res = Catalog::Initialize(bpm);
     ASSERT_TRUE(cat_res.ok());
     Catalog cat = std::move(cat_res.value());
 
