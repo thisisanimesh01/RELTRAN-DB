@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P2-M1)
+- `PageManager` with persistent LIFO free-page list, page allocation/deallocation/reuse, catalog root pointer, and persistent Free-Space Map (FSM) (`page_manager.hpp`, `page_manager.cpp`).
+- Unit and persistence tests in `tests/page_manager_test.cpp`.
+
 ### Added (P1-M5)
 - Phase 1 engineering audit: added strict `PageType` validation in `Page::ValidateAndLoadHeader`.
 - Added regression tests for invalid `PageType` and directory-open error handling.

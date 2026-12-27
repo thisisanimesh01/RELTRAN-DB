@@ -50,6 +50,7 @@ add_library(reltran_core STATIC
   src/file_io.cpp
   src/logger.cpp
   src/page.cpp
+  src/page_manager.cpp
   src/serialization.cpp
   src/version.cpp
 )
@@ -102,6 +103,7 @@ if(RELTRAN_BUILD_TESTS)
   add_executable(reltran_tests
     tests/core_types_test.cpp
     tests/disk_manager_test.cpp
+    tests/page_manager_test.cpp
     tests/serialization_io_test.cpp
     tests/version_test.cpp
   )

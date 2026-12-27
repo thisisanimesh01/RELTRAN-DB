@@ -4,6 +4,8 @@
 
 ## Implemented Features
 
+- **Page Allocation & Free-Space Management (P2-M1)**:
+  - `PageManager` with persistent free-page list, page reuse across restarts, and persistent Free-Space Map (FSM).
 - **Engineering Validation & Benchmarks (P1-M5)**:
   - Audited for UB, leaks, integer overflow, bounds checks, and portability.
   - Added `reltran_bench` microbenchmark for CRC32C, serialization, and `DiskManager` page I/O.
@@ -52,8 +54,8 @@ Run the CLI binary:
 
 ## Development Status
 
-- **Current Phase**: Phase 1 — Core Architecture and Engineering Foundation (Complete)
-- **Active Milestone**: Phase 1 complete (P1-M1 through P1-M5)
+- **Current Phase**: Phase 2 — Storage Engine, Indexing and Buffer Management
+- **Active Milestone**: P2-M1 (Page allocation and free-space management)
 
 ## Known Limitations
 
