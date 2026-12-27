@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P3-M5)
+- `SortExecutor`, `HashAggregateExecutor` (`GROUP BY`, `HAVING`, `COUNT(*)`, `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`), `NestedLoopJoinExecutor`, and `HashJoinExecutor` (`query_operators_ext.hpp`, `query_operators_ext.cpp`).
+- Integrated multi-table `INNER`/`LEFT`/`CROSS` joins, `GROUP BY`, `HAVING`, and `ORDER BY` into `Database::Execute`.
+- Tests in `tests/sql_joins_agg_test.cpp`.
+
 ### Added (P3-M4)
 - Volcano/iterator physical execution engine (`query_executor.hpp`, `query_executor.cpp`) with `Values`, `SeqScan`, `IndexPointScan`, `IndexRangeScan`, `Filter`, `Projection`, `Offset`, `Limit`, and `Distinct` operators.
 - End-to-end single-table `SELECT` execution in `Database::Execute`.

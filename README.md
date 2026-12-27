@@ -4,6 +4,10 @@
 
 ## Implemented Features
 
+- **Aggregation, Sorting & Joins (P3-M5)**:
+  - `SortExecutor` (multi-column `ASC`/`DESC`, deterministic `NULL` ordering).
+  - `HashAggregateExecutor` (`GROUP BY`, `HAVING`, `COUNT(*)`, `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`).
+  - `NestedLoopJoinExecutor` and `HashJoinExecutor` (`INNER`, `LEFT OUTER`, `CROSS`).
 - **Physical Query Execution Operators (P3-M4)**:
   - Volcano/iterator (`Init`/`Next`/`Close`) execution engine with `Values`, `SeqScan`, `IndexPointScan`, `IndexRangeScan`, `Filter`, `Projection`, `Offset`, `Limit`, and `Distinct`.
 - **DDL & DML Operations (P3-M3)**:
@@ -79,7 +83,7 @@ Run the CLI binary:
 ## Development Status
 
 - **Current Phase**: Phase 3 — SQL Processing and Query Execution
-- **Active Milestone**: P3-M4 (Physical query execution operators)
+- **Active Milestone**: P3-M5 (Aggregation, sorting and joins)
 
 ## Known Limitations
 
