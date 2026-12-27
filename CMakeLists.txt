@@ -69,6 +69,8 @@ add_library(reltran_core STATIC
   src/schema.cpp
   src/serialization.cpp
   src/slotted_page.cpp
+  src/sql_lexer.cpp
+  src/sql_parser.cpp
   src/storage_engine.cpp
   src/version.cpp
 )
@@ -127,6 +129,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/page_manager_test.cpp
     tests/serialization_io_test.cpp
     tests/slotted_page_test.cpp
+    tests/sql_parser_test.cpp
     tests/storage_integration_test.cpp
     tests/version_test.cpp
   )

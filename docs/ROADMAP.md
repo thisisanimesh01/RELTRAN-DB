@@ -18,7 +18,7 @@ Seven phases, 47 milestones.
 - [x] **P2-M6**: Storage integrity and benchmarks
 
 ## Phase 3: SQL Processing and Query Execution
-- [ ] **P3-M1**: SQL lexer, parser and AST
+- [ ] **P3-M1**: SQL lexer, parser and AST *(in progress)*
 - [ ] **P3-M2**: Semantic binding and type checking
 - [ ] **P3-M3**: DDL and DML operations
 - [ ] **P3-M4**: Physical execution operators
