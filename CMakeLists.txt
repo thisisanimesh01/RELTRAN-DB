@@ -43,6 +43,7 @@ if(RELTRAN_ENABLE_UBSAN)
 endif()
 
 add_library(reltran_core STATIC
+  src/btree_index.cpp
   src/catalog.cpp
   src/checksum.cpp
   src/config.cpp
@@ -105,6 +106,7 @@ if(RELTRAN_BUILD_TESTS)
   include(GoogleTest)
 
   add_executable(reltran_tests
+    tests/btree_index_test.cpp
     tests/core_types_test.cpp
     tests/disk_manager_test.cpp
     tests/heap_catalog_test.cpp

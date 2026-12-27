@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P2-M4)
+- Disk-backed `BTreeIndex` (`btree_index.hpp`, `btree_index.cpp`) over `PageManager` with `Get`, `RangeScan`, `Insert` (leaf/internal splitting), `Remove` (sibling borrow, merge, root collapse), and `VerifyInvariants()`.
+- Multi-level split, persistence, and deletion/collapse tests in `tests/btree_index_test.cpp`.
+
 ### Added (P2-M3)
 - `ColumnType`, `Column`, `Value`, and `Schema` with null-bitmap tuple encoding/decoding and schema serialization (`schema.hpp`, `schema.cpp`).
 - `HeapTable` over `PageManager` and `SlottedPage` supporting insert, get, update (with relocation), delete, scan, and drop (`heap_table.hpp`, `heap_table.cpp`).

@@ -4,6 +4,8 @@
 
 ## Implemented Features
 
+- **B+ Tree Indexing (P2-M4)**:
+  - Disk-backed `BTreeIndex` supporting point lookup, range scan, node splitting, sibling redistribution/merging, root collapse, and structural invariant verification.
 - **Heap Tables, Schemas & Persistent Catalog (P2-M3)**:
   - `ColumnType`, `Value`, `Schema` with null-bitmap tuple encoding/decoding.
   - `HeapTable` multi-page slotted storage with insert, get, update/relocate, delete, scan, and drop.
@@ -61,7 +63,7 @@ Run the CLI binary:
 ## Development Status
 
 - **Current Phase**: Phase 2 — Storage Engine, Indexing and Buffer Management
-- **Active Milestone**: P2-M3 (Heap tables, schemas and persistent catalog)
+- **Active Milestone**: P2-M4 (B+ tree indexing)
 
 ## Known Limitations
 
