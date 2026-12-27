@@ -12,8 +12,8 @@ Seven phases, 47 milestones.
 ## Phase 2: Storage Engine, Indexing and Buffer Management
 - [x] **P2-M1**: Page allocation and free-space management
 - [x] **P2-M2**: Slotted pages and variable-length records
-- [ ] **P2-M3**: Heap tables, schemas and persistent catalog *(in progress)*
-- [ ] **P2-M4**: B+ tree indexing
+- [x] **P2-M3**: Heap tables, schemas and persistent catalog
+- [ ] **P2-M4**: B+ tree indexing *(in progress)*
 - [ ] **P2-M5**: Buffer pool and LRU-K replacement
 - [ ] **P2-M6**: Storage integrity and benchmarks
 
