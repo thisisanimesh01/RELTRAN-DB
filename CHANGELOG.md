@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P3-M1)
+- Original SQL lexer (`sql_lexer.hpp`, `sql_lexer.cpp`) with source locations, comments, escaped quotes, and token/size limits.
+- Strongly typed `std::unique_ptr`/`std::variant` SQL AST (`sql_ast.hpp`) and recursive-descent/precedence-climbing parser (`sql_parser.hpp`, `sql_parser.cpp`).
+- Unit tests in `tests/sql_parser_test.cpp`.
+
 ### Added (P2-M6)
 - End-to-end storage integration tests (`tests/storage_integration_test.cpp`) covering `Catalog` + `HeapTable` + `BTreeIndex` persistence, randomized B+ tree oracle stress testing, and `BufferPoolManager` corruption detection.
 - Extended `benchmarks/storage_bench.cpp` with `HeapTable`, `BTreeIndex`, and `BufferPoolManager` benchmarks.

@@ -4,6 +4,9 @@
 
 ## Implemented Features
 
+- **SQL Lexer, Parser & AST (P3-M1)**:
+  - Original SQL lexer with source locations, comments, escaped quotes, and explicit token/byte limits.
+  - Recursive-descent & precedence-climbing parser producing an ownership-safe `std::unique_ptr`/`std::variant` AST.
 - **Storage Integrity & Benchmarks (P2-M6)**:
   - End-to-end integration tests (`Catalog` + `HeapTable` + `BTreeIndex` + `BufferPoolManager`) and randomized B+ tree oracle stress tests.
   - Extended `reltran_bench` for `HeapTable`, `BTreeIndex`, and `BufferPoolManager`.
@@ -68,8 +71,8 @@ Run the CLI binary:
 
 ## Development Status
 
-- **Current Phase**: Phase 2 — Storage Engine, Indexing and Buffer Management (Complete)
-- **Active Milestone**: Phase 2 complete (P2-M1 through P2-M6)
+- **Current Phase**: Phase 3 — SQL Processing and Query Execution
+- **Active Milestone**: P3-M1 (SQL lexer, parser and AST)
 
 ## Known Limitations
 
