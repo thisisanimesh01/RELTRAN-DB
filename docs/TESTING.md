@@ -88,3 +88,45 @@ The Codecov OIDC upload for this report was accepted and queued successfully:
 The follow-up report is available at
 [its commit report](https://app.codecov.io/github/thisisanimesh01/reltran-db/commit/e6889da2c3397542d688eed86a0d27cc97045d19).
 No coverage threshold is configured.
+
+## gcovr vs. Codecov metrics
+
+For commit `4e11701e43156541887906fc5f867547b9d7bc27` (run `52075573492`),
+`gcovr 8.9` and Codecov report distinct metrics from the same Cobertura XML
+artifact (`coverage.xml`):
+
+- **gcovr line coverage**: **79.5%** (`2,332 / 2,935` line records with
+  `hits > 0`).
+- **gcovr branch coverage**: **35.3%** (`2,048 / 5,798` branch outcomes taken).
+- **gcovr function coverage**: **86.3%** (`452 / 524` functions).
+- **Codecov coverage**: **37.25%** (`897` full hits, `1,011` partial lines,
+  `500` misses across `2,408` lines and `1,452` branch-lines in `34` files on
+  [the Codecov commit report](https://app.codecov.io/github/thisisanimesh01/reltran-db/commit/4e11701e43156541887906fc5f867547b9d7bc27)).
+
+Two structural factors explain the gap between gcovr's `79.5%` line coverage
+and Codecov's `37.25%` headline percentage:
+
+1. **Full-hit vs. executed-line accounting**: Codecov computes its headline
+   percentage as `hits / (hits + partials + misses)` (`897 / 2,408 = 37.25%`).
+   Any executed line that has `< 100%` of its Cobertura `condition-coverage`
+   branches taken is classified as a **partial** (`1,011` lines) rather than a
+   full hit. In C++20, GCC `--coverage` emits many exception-unwinding and
+   standard-library branches on ordinary statements, so `897 + 1,011 = 1,908`
+   of `2,408` lines (`79.2%`) were actually executed despite only `37.25%`
+   counting as full hits.
+2. **Line record aggregation**: `gcovr` emits `2,935` `<line>` elements in
+   `coverage.xml` (including duplicate line numbers for template instantiations
+   or inlined scopes, corresponding to `2,580` unique `(file, line)` pairs),
+   which Codecov normalizes to `2,408` lines.
+
+By Codecov full-hit coverage on `4e11701`, the lowest-scoring files are
+`src/main.cpp` (`0.0%`, `0/6`), `src/error.cpp` (`10.25%`, `4/39`),
+`src/catalog.cpp` (`17.64%`, `39/221`, `144` partials), `src/disk_manager.cpp`
+(`18.64%`, `22/118`, `74` partials), and `src/heap_table.cpp` (`21.55%`,
+`36/167`, `114` partials).
+
+## README badge status
+
+A dynamic Codecov badge is **deferred until post-merge verification**, because
+`main` does not yet have a published Codecov report (`No Branch matches the
+given query` in the Codecov API prior to merging PR #25).
