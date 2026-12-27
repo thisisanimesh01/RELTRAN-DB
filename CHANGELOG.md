@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P2-M5)
+- `LruKReplacer` (default K=2) with scan-resistant backward K-distance eviction (`lru_k_replacer.hpp`, `lru_k_replacer.cpp`).
+- Thread-safe `BufferPoolManager` and RAII `PageGuard` with pinning, dirty-page tracking, eviction, flushing, and page deletion (`buffer_pool.hpp`, `buffer_pool.cpp`).
+- Unit and multithreaded buffer pool tests in `tests/buffer_pool_test.cpp`.
+
 ### Added (P2-M4)
 - Disk-backed `BTreeIndex` (`btree_index.hpp`, `btree_index.cpp`) over `PageManager` with `Get`, `RangeScan`, `Insert` (leaf/internal splitting), `Remove` (sibling borrow, merge, root collapse), and `VerifyInvariants()`.
 - Multi-level split, persistence, and deletion/collapse tests in `tests/btree_index_test.cpp`.
