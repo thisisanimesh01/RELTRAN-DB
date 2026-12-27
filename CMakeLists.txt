@@ -69,6 +69,7 @@ add_library(reltran_core STATIC
   src/page_manager.cpp
   src/query_executor.cpp
   src/query_operators_ext.cpp
+  src/query_planner.cpp
   src/schema.cpp
   src/serialization.cpp
   src/slotted_page.cpp
@@ -138,6 +139,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/sql_binder_test.cpp
     tests/sql_ddl_dml_test.cpp
     tests/sql_joins_agg_test.cpp
+    tests/sql_optimizer_test.cpp
     tests/sql_parser_test.cpp
     tests/storage_integration_test.cpp
     tests/version_test.cpp

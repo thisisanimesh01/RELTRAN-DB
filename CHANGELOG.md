@@ -4,6 +4,12 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P3-M6)
+- Logical and physical query planner (`query_planner.hpp`, `query_planner.cpp`) with table cardinality estimation and cost modeling.
+- Optimization passes: constant folding, scan elimination for provably false `WHERE` predicates, predicate pushdown (respecting `LEFT JOIN` semantics), `IndexPointScan`/`IndexRangeScan` selection, `HashJoin` selection for equality joins, and cardinality-based inner-join ordering.
+- Integrated `BuildQueryPlan` and `BuildPhysicalOperators` into `Database::Execute`.
+- Equivalence and optimizer tests in `tests/sql_optimizer_test.cpp`.
+
 ### Added (P3-M5)
 - `SortExecutor`, `HashAggregateExecutor` (`GROUP BY`, `HAVING`, `COUNT(*)`, `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`), `NestedLoopJoinExecutor`, and `HashJoinExecutor` (`query_operators_ext.hpp`, `query_operators_ext.cpp`).
 - Integrated multi-table `INNER`/`LEFT`/`CROSS` joins, `GROUP BY`, `HAVING`, and `ORDER BY` into `Database::Execute`.
