@@ -4,6 +4,10 @@
 
 ## Implemented Features
 
+- **EXPLAIN, SQL CLI & Differential Validation (P3-M7)**:
+  - `EXPLAIN` and `EXPLAIN ANALYZE` for `SELECT` queries showing physical operators, estimated rows/cost, actual rows, and timings.
+  - Local SQL CLI (`reltran`) supporting interactive REPL, batch `-f`/`-c` execution, formatted tables, `NULL` display, and dot-commands.
+  - Differential test suite against SQLite (`tests/sql_differential_test.cpp`) and SQL benchmarks (`docs/BENCHMARKS.md`).
 - **Query Planning & Optimization (P3-M6)**:
   - Logical/physical planner with table cardinality estimation, cost estimation, constant folding, scan elimination, outer-join-safe predicate pushdown, `IndexPointScan`/`IndexRangeScan` selection, `HashJoin` selection, and inner-join ordering.
 - **Aggregation, Sorting & Joins (P3-M5)**:

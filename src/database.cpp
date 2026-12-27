@@ -5,6 +5,7 @@
 #include "reltran/query_planner.hpp"
 #include "reltran/sql_parser.hpp"
 
+#include <chrono>
 #include <unordered_set>
 
 namespace reltran::sql {
@@ -274,8 +275,54 @@ Result<ExecutionResult> Database::ExecuteBound(const BoundStatement& stmt) {
         std::move(plan_res.value().output_column_names), std::move(rows), 0, {}, {}};
   }
 
+  if (const auto* exp = std::get_if<BoundExplain>(&stmt.node)) {
+    const auto* inner_sel = std::get_if<BoundSelect>(&exp->inner->node);
+    if (inner_sel == nullptr) {
+      return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument,
+                                          "EXPLAIN currently supports SELECT statements only");
+    }
+    auto plan_res = BuildQueryPlan(*inner_sel, *engine_, true);
+    if (!plan_res.ok()) return plan_res.error();
+
+    if (!exp->analyze) {
+      std::string text = FormatExplainPlan(plan_res.value().physical_root, nullptr, false, 0.0);
+      return ExecutionResult{
+          {"QUERY PLAN"}, {{Value::Varchar(text)}}, 0, {}, std::move(text)};
+    }
+
+    ExecutionContext ctx{*engine_, QueryLimits{}, true};
+    auto op_res = BuildPhysicalOperators(plan_res.value().physical_root, ctx);
+    if (!op_res.ok()) return op_res.error();
+    OperatorPtr root = std::move(op_res.value());
+
+    const auto start = std::chrono::steady_clock::now();
+    if (const Status s = root->Init(); !s.ok()) {
+      root->Close();
+      return s.error();
+    }
+    while (true) {
+      auto next_res = root->Next();
+      if (!next_res.ok()) {
+        root->Close();
+        return next_res.error();
+      }
+      if (!next_res.value().has_value()) {
+        break;
+      }
+    }
+    const auto end = std::chrono::steady_clock::now();
+    const double total_ms =
+        std::chrono::duration<double, std::milli>(end - start).count();
+
+    std::string text =
+        FormatExplainPlan(plan_res.value().physical_root, root.get(), true, total_ms);
+    root->Close();
+    return ExecutionResult{
+        {"QUERY PLAN"}, {{Value::Varchar(text)}}, 0, {}, std::move(text)};
+  }
+
   return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument,
-                                      "EXPLAIN execution scheduled for P3-M7");
+                                      "Unsupported statement type");
 }
 
 }  // namespace reltran::sql
