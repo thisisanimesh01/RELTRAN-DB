@@ -1,5 +1,6 @@
 #include "reltran/database.hpp"
 
+#include "reltran/query_executor.hpp"
 #include "reltran/sql_parser.hpp"
 
 #include <unordered_set>
@@ -241,8 +242,67 @@ Result<ExecutionResult> Database::ExecuteBound(const BoundStatement& stmt) {
         {}, {}, to_delete.size(), std::to_string(to_delete.size()) + " row(s) deleted", {}};
   }
 
+  if (const auto* sel = std::get_if<BoundSelect>(&stmt.node)) {
+    if (!sel->joins.empty() || sel->has_aggregates || !sel->order_by.empty()) {
+      return Result<ExecutionResult>::Err(
+          ErrorCode::kInvalidArgument,
+          "JOIN, GROUP BY, aggregates, and ORDER BY execution scheduled for P3-M5");
+    }
+
+    ExecutionContext ctx{*engine_, QueryLimits{}, false};
+    OperatorPtr root;
+    if (sel->tables.empty()) {
+      root = std::make_unique<ValuesExecutor>(ctx, std::vector<std::vector<Value>>{{}});
+    } else {
+      root = std::make_unique<SeqScanExecutor>(ctx, sel->tables[0].table);
+    }
+
+    if (sel->where != nullptr) {
+      root = std::make_unique<FilterExecutor>(ctx, std::move(root), CloneBoundExpr(*sel->where));
+    }
+
+    std::vector<std::string> col_names;
+    std::vector<BoundProjection> projs;
+    col_names.reserve(sel->projections.size());
+    projs.reserve(sel->projections.size());
+    for (const auto& p : sel->projections) {
+      col_names.push_back(p.output_name);
+      projs.push_back(BoundProjection{p.output_name, CloneBoundExpr(*p.expr)});
+    }
+    root = std::make_unique<ProjectionExecutor>(ctx, std::move(root), std::move(projs));
+
+    if (sel->distinct) {
+      root = std::make_unique<DistinctExecutor>(ctx, std::move(root));
+    }
+    if (sel->offset.has_value()) {
+      root = std::make_unique<OffsetExecutor>(ctx, std::move(root), *sel->offset);
+    }
+    if (sel->limit.has_value()) {
+      root = std::make_unique<LimitExecutor>(ctx, std::move(root), *sel->limit);
+    }
+
+    if (const Status s = root->Init(); !s.ok()) {
+      root->Close();
+      return s.error();
+    }
+    std::vector<std::vector<Value>> rows;
+    while (true) {
+      auto next_res = root->Next();
+      if (!next_res.ok()) {
+        root->Close();
+        return next_res.error();
+      }
+      if (!next_res.value().has_value()) {
+        break;
+      }
+      rows.push_back(std::move(next_res.value()->values));
+    }
+    root->Close();
+    return ExecutionResult{std::move(col_names), std::move(rows), 0, {}, {}};
+  }
+
   return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument,
-                                      "SELECT and EXPLAIN execution scheduled for P3-M4..M7");
+                                      "EXPLAIN execution scheduled for P3-M7");
 }
 
 }  // namespace reltran::sql
