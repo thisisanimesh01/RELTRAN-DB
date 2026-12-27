@@ -43,14 +43,17 @@ if(RELTRAN_ENABLE_UBSAN)
 endif()
 
 add_library(reltran_core STATIC
+  src/catalog.cpp
   src/checksum.cpp
   src/config.cpp
   src/disk_manager.cpp
   src/error.cpp
   src/file_io.cpp
+  src/heap_table.cpp
   src/logger.cpp
   src/page.cpp
   src/page_manager.cpp
+  src/schema.cpp
   src/serialization.cpp
   src/slotted_page.cpp
   src/version.cpp
@@ -104,6 +107,7 @@ if(RELTRAN_BUILD_TESTS)
   add_executable(reltran_tests
     tests/core_types_test.cpp
     tests/disk_manager_test.cpp
+    tests/heap_catalog_test.cpp
     tests/page_manager_test.cpp
     tests/serialization_io_test.cpp
     tests/slotted_page_test.cpp

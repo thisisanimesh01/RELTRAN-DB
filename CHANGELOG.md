@@ -4,6 +4,12 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P2-M3)
+- `ColumnType`, `Column`, `Value`, and `Schema` with null-bitmap tuple encoding/decoding and schema serialization (`schema.hpp`, `schema.cpp`).
+- `HeapTable` over `PageManager` and `SlottedPage` supporting insert, get, update (with relocation), delete, scan, and drop (`heap_table.hpp`, `heap_table.cpp`).
+- Persistent `Catalog` storing table and index metadata across database restarts (`catalog.hpp`, `catalog.cpp`).
+- Unit and persistence tests in `tests/heap_catalog_test.cpp`.
+
 ### Added (P2-M2)
 - `SlottedPage` variable-length record manager over `Page::Payload()` with slot directory, insert, get, atomic update, delete, and automatic dead-space compaction (`slotted_page.hpp`, `slotted_page.cpp`).
 - Unit tests in `tests/slotted_page_test.cpp`.
