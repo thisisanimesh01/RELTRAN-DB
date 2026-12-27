@@ -52,6 +52,7 @@ add_library(reltran_core STATIC
   src/page.cpp
   src/page_manager.cpp
   src/serialization.cpp
+  src/slotted_page.cpp
   src/version.cpp
 )
 
@@ -105,6 +106,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/disk_manager_test.cpp
     tests/page_manager_test.cpp
     tests/serialization_io_test.cpp
+    tests/slotted_page_test.cpp
     tests/version_test.cpp
   )
 
