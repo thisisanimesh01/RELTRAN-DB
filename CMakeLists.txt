@@ -116,6 +116,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/page_manager_test.cpp
     tests/serialization_io_test.cpp
     tests/slotted_page_test.cpp
+    tests/storage_integration_test.cpp
     tests/version_test.cpp
   )
 
