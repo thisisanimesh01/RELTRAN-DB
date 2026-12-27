@@ -4,6 +4,10 @@
 
 ## Implemented Features
 
+- **Heap Tables, Schemas & Persistent Catalog (P2-M3)**:
+  - `ColumnType`, `Value`, `Schema` with null-bitmap tuple encoding/decoding.
+  - `HeapTable` multi-page slotted storage with insert, get, update/relocate, delete, scan, and drop.
+  - Persistent `Catalog` for table and index metadata.
 - **Slotted Pages & Variable-Length Records (P2-M2)**:
   - `SlottedPage` with slot directory, insert/get/update/delete, slot reuse, and automatic compaction.
 - **Page Allocation & Free-Space Management (P2-M1)**:
@@ -57,7 +61,7 @@ Run the CLI binary:
 ## Development Status
 
 - **Current Phase**: Phase 2 — Storage Engine, Indexing and Buffer Management
-- **Active Milestone**: P2-M2 (Slotted pages and variable-length records)
+- **Active Milestone**: P2-M3 (Heap tables, schemas and persistent catalog)
 
 ## Known Limitations
 
