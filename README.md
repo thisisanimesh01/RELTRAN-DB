@@ -4,6 +4,8 @@
 
 ## Implemented Features
 
+- **Slotted Pages & Variable-Length Records (P2-M2)**:
+  - `SlottedPage` with slot directory, insert/get/update/delete, slot reuse, and automatic compaction.
 - **Page Allocation & Free-Space Management (P2-M1)**:
   - `PageManager` with persistent free-page list, page reuse across restarts, and persistent Free-Space Map (FSM).
 - **Engineering Validation & Benchmarks (P1-M5)**:
@@ -55,7 +57,7 @@ Run the CLI binary:
 ## Development Status
 
 - **Current Phase**: Phase 2 — Storage Engine, Indexing and Buffer Management
-- **Active Milestone**: P2-M1 (Page allocation and free-space management)
+- **Active Milestone**: P2-M2 (Slotted pages and variable-length records)
 
 ## Known Limitations
 

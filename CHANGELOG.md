@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P2-M2)
+- `SlottedPage` variable-length record manager over `Page::Payload()` with slot directory, insert, get, atomic update, delete, and automatic dead-space compaction (`slotted_page.hpp`, `slotted_page.cpp`).
+- Unit tests in `tests/slotted_page_test.cpp`.
+
 ### Added (P2-M1)
 - `PageManager` with persistent LIFO free-page list, page allocation/deallocation/reuse, catalog root pointer, and persistent Free-Space Map (FSM) (`page_manager.hpp`, `page_manager.cpp`).
 - Unit and persistence tests in `tests/page_manager_test.cpp`.
