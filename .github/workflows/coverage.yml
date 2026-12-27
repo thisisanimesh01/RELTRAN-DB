@@ -1,0 +1,86 @@
+name: GCC Coverage
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  coverage:
+    name: GCC 13 Coverage
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Install gcovr
+        run: |
+          python3 -m venv "$RUNNER_TEMP/gcovr-venv"
+          "$RUNNER_TEMP/gcovr-venv/bin/python" -m pip install --disable-pip-version-check gcovr==8.9
+
+      - name: Configure CMake with GCC coverage
+        run: >
+          cmake -S . -B build/coverage -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_COMPILER=g++-13
+          -DRELTRAN_ENABLE_COVERAGE=ON
+          -DRELTRAN_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build/coverage --parallel
+
+      - name: Run all GoogleTest/CTest suites
+        run: ctest --test-dir build/coverage --output-on-failure
+
+      - name: Generate Cobertura report and print line/branch summary
+        run: >
+          "$RUNNER_TEMP/gcovr-venv/bin/gcovr"
+          --root "$GITHUB_WORKSPACE"
+          --filter '^src/'
+          --filter '^include/'
+          --gcov-executable gcov-13
+          --xml-pretty
+          --output build/coverage/coverage.xml
+          --print-summary
+          build/coverage
+
+      - name: Upload coverage report artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: reltran-gcc-coverage
+          path: build/coverage/coverage.xml
+          if-no-files-found: error
+          retention-days: 7
+
+  codecov:
+    name: Upload coverage to Codecov
+    needs: coverage
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+
+      - name: Download coverage report artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: reltran-gcc-coverage
+          path: coverage
+
+      - name: Upload coverage to Codecov with OIDC
+        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f
+        with:
+          files: coverage/coverage.xml
+          use_oidc: true
+          fail_ci_if_error: true
+          verbose: true

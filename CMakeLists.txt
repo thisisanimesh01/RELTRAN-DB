@@ -15,6 +15,7 @@ option(RELTRAN_BUILD_TESTS "Build RelTran-DB unit and integration tests" ON)
 option(RELTRAN_BUILD_BENCHMARKS "Build RelTran-DB microbenchmarks" ON)
 option(RELTRAN_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(RELTRAN_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
+option(RELTRAN_ENABLE_COVERAGE "Enable GCC gcov coverage instrumentation" OFF)
 
 add_library(reltran_compile_options INTERFACE)
 target_compile_features(reltran_compile_options INTERFACE cxx_std_20)
@@ -40,6 +41,15 @@ endif()
 if(RELTRAN_ENABLE_UBSAN)
   target_compile_options(reltran_compile_options INTERFACE -fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
   target_link_options(reltran_compile_options INTERFACE -fsanitize=undefined -fno-sanitize-recover=all)
+endif()
+
+if(RELTRAN_ENABLE_COVERAGE)
+  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    message(FATAL_ERROR "RELTRAN_ENABLE_COVERAGE requires GCC.")
+  endif()
+
+  target_compile_options(reltran_compile_options INTERFACE --coverage)
+  target_link_options(reltran_compile_options INTERFACE --coverage)
 endif()
 
 add_library(reltran_core STATIC
