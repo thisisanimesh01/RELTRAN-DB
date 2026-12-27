@@ -21,8 +21,8 @@ Seven phases, 47 milestones.
 - [x] **P3-M1**: SQL lexer, parser and AST
 - [x] **P3-M2**: Semantic binding and type checking
 - [x] **P3-M3**: DDL and DML operations
-- [ ] **P3-M4**: Physical execution operators *(in progress)*
-- [ ] **P3-M5**: Aggregation, sorting and joins
+- [x] **P3-M4**: Physical execution operators
+- [ ] **P3-M5**: Aggregation, sorting and joins *(in progress)*
 - [ ] **P3-M6**: Query planning and optimization
 - [ ] **P3-M7**: Explain plans and differential SQL tests
 
