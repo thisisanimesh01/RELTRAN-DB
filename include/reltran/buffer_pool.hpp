@@ -1,0 +1,90 @@
+#pragma once
+
+#include "reltran/error.hpp"
+#include "reltran/lru_k_replacer.hpp"
+#include "reltran/page.hpp"
+#include "reltran/page_manager.hpp"
+#include "reltran/types.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
+namespace reltran {
+
+class BufferPoolManager;
+
+/// RAII handle to a pinned page in BufferPoolManager. Automatically unpins on destruction.
+class PageGuard {
+ public:
+  PageGuard() noexcept = default;
+  ~PageGuard();
+
+  PageGuard(const PageGuard&) = delete;
+  PageGuard& operator=(const PageGuard&) = delete;
+
+  PageGuard(PageGuard&& other) noexcept;
+  PageGuard& operator=(PageGuard&& other) noexcept;
+
+  [[nodiscard]] bool IsValid() const noexcept { return bpm_ != nullptr && page_ != nullptr; }
+  [[nodiscard]] Page& GetPage() noexcept { return *page_; }
+  [[nodiscard]] const Page& GetPage() const noexcept { return *page_; }
+  [[nodiscard]] PageId Id() const noexcept { return page_id_; }
+
+  void MarkDirty() noexcept { is_dirty_ = true; }
+  void Drop();
+
+ private:
+  friend class BufferPoolManager;
+
+  PageGuard(BufferPoolManager* bpm, Page* page, PageId page_id) noexcept
+      : bpm_(bpm), page_(page), page_id_(page_id) {}
+
+  BufferPoolManager* bpm_{nullptr};
+  Page* page_{nullptr};
+  PageId page_id_{PageId::Invalid()};
+  bool is_dirty_{false};
+};
+
+/// Thread-safe buffer pool managing fixed-size in-memory page frames with LRU-K eviction.
+class BufferPoolManager {
+ public:
+  BufferPoolManager(PageManager& pm, std::size_t pool_size, std::size_t lru_k = 2);
+
+  BufferPoolManager(const BufferPoolManager&) = delete;
+  BufferPoolManager& operator=(const BufferPoolManager&) = delete;
+
+  [[nodiscard]] Result<PageGuard> FetchPage(PageId page_id);
+  [[nodiscard]] Result<PageGuard> NewPage(PageType type, std::uint16_t initial_free_bytes = 0);
+
+  Status UnpinPage(PageId page_id, bool is_dirty);
+  Status FlushPage(PageId page_id);
+  Status FlushAllPages();
+  Status DeletePage(PageId page_id);
+
+  [[nodiscard]] std::size_t PoolSize() const noexcept { return frames_.size(); }
+  [[nodiscard]] std::size_t FreeFrameCount() const noexcept;
+
+ private:
+  struct Frame {
+    explicit Frame(std::uint32_t page_size) : page(page_size) {}
+    Page page;
+    PageId page_id{PageId::Invalid()};
+    std::uint32_t pin_count{0};
+    bool is_dirty{false};
+  };
+
+  [[nodiscard]] Result<FrameId> AcquireVictimFrame();
+
+  PageManager* pm_;
+  std::vector<Frame> frames_;
+  std::deque<FrameId> free_list_;
+  std::unordered_map<PageId, FrameId> page_table_;
+  LruKReplacer replacer_;
+  mutable std::mutex mutex_;
+};
+
+}  // namespace reltran

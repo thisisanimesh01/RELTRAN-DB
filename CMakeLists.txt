@@ -44,6 +44,7 @@ endif()
 
 add_library(reltran_core STATIC
   src/btree_index.cpp
+  src/buffer_pool.cpp
   src/catalog.cpp
   src/checksum.cpp
   src/config.cpp
@@ -52,6 +53,7 @@ add_library(reltran_core STATIC
   src/file_io.cpp
   src/heap_table.cpp
   src/logger.cpp
+  src/lru_k_replacer.cpp
   src/page.cpp
   src/page_manager.cpp
   src/schema.cpp
@@ -107,6 +109,7 @@ if(RELTRAN_BUILD_TESTS)
 
   add_executable(reltran_tests
     tests/btree_index_test.cpp
+    tests/buffer_pool_test.cpp
     tests/core_types_test.cpp
     tests/disk_manager_test.cpp
     tests/heap_catalog_test.cpp

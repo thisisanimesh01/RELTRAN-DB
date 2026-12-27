@@ -4,6 +4,9 @@
 
 ## Implemented Features
 
+- **Buffer Pool & LRU-K Replacement (P2-M5)**:
+  - `LruKReplacer` scan-resistant page replacement (K=2 default).
+  - Thread-safe `BufferPoolManager` with RAII `PageGuard`, pinning, dirty tracking, eviction, and flushing.
 - **B+ Tree Indexing (P2-M4)**:
   - Disk-backed `BTreeIndex` supporting point lookup, range scan, node splitting, sibling redistribution/merging, root collapse, and structural invariant verification.
 - **Heap Tables, Schemas & Persistent Catalog (P2-M3)**:
@@ -63,7 +66,7 @@ Run the CLI binary:
 ## Development Status
 
 - **Current Phase**: Phase 2 — Storage Engine, Indexing and Buffer Management
-- **Active Milestone**: P2-M4 (B+ tree indexing)
+- **Active Milestone**: P2-M5 (Buffer pool and LRU-K replacement)
 
 ## Known Limitations
 
