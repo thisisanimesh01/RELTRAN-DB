@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P2-M6)
+- End-to-end storage integration tests (`tests/storage_integration_test.cpp`) covering `Catalog` + `HeapTable` + `BTreeIndex` persistence, randomized B+ tree oracle stress testing, and `BufferPoolManager` corruption detection.
+- Extended `benchmarks/storage_bench.cpp` with `HeapTable`, `BTreeIndex`, and `BufferPoolManager` benchmarks.
+
 ### Added (P2-M5)
 - `LruKReplacer` (default K=2) with scan-resistant backward K-distance eviction (`lru_k_replacer.hpp`, `lru_k_replacer.cpp`).
 - Thread-safe `BufferPoolManager` and RAII `PageGuard` with pinning, dirty-page tracking, eviction, flushing, and page deletion (`buffer_pool.hpp`, `buffer_pool.cpp`).

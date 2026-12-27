@@ -4,6 +4,9 @@
 
 ## Implemented Features
 
+- **Storage Integrity & Benchmarks (P2-M6)**:
+  - End-to-end integration tests (`Catalog` + `HeapTable` + `BTreeIndex` + `BufferPoolManager`) and randomized B+ tree oracle stress tests.
+  - Extended `reltran_bench` for `HeapTable`, `BTreeIndex`, and `BufferPoolManager`.
 - **Buffer Pool & LRU-K Replacement (P2-M5)**:
   - `LruKReplacer` scan-resistant page replacement (K=2 default).
   - Thread-safe `BufferPoolManager` with RAII `PageGuard`, pinning, dirty tracking, eviction, and flushing.
@@ -65,8 +68,8 @@ Run the CLI binary:
 
 ## Development Status
 
-- **Current Phase**: Phase 2 — Storage Engine, Indexing and Buffer Management
-- **Active Milestone**: P2-M5 (Buffer pool and LRU-K replacement)
+- **Current Phase**: Phase 2 — Storage Engine, Indexing and Buffer Management (Complete)
+- **Active Milestone**: Phase 2 complete (P2-M1 through P2-M6)
 
 ## Known Limitations
 

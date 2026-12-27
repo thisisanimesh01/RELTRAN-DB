@@ -1,6 +1,10 @@
+#include "reltran/btree_index.hpp"
+#include "reltran/buffer_pool.hpp"
 #include "reltran/checksum.hpp"
 #include "reltran/disk_manager.hpp"
+#include "reltran/heap_table.hpp"
 #include "reltran/page.hpp"
+#include "reltran/page_manager.hpp"
 #include "reltran/serialization.hpp"
 
 #include <chrono>
@@ -22,16 +26,15 @@ double ElapsedSeconds(Clock::time_point start, Clock::time_point end) {
 }  // namespace
 
 int main() {
+  // 1. CRC32C 4 KiB throughput
   constexpr std::size_t kCrcIterations = 50000;
   std::vector<std::byte> page_buf(reltran::kDefaultPageSize, std::byte{0x5A});
-
   const auto crc_start = Clock::now();
   std::uint32_t crc_sink = 0;
   for (std::size_t i = 0; i < kCrcIterations; ++i) {
     crc_sink ^= reltran::Crc32c(page_buf);
   }
-  const auto crc_end = Clock::now();
-  const double crc_sec = ElapsedSeconds(crc_start, crc_end);
+  const double crc_sec = ElapsedSeconds(crc_start, Clock::now());
   const double crc_mb =
       (static_cast<double>(kCrcIterations) * static_cast<double>(reltran::kDefaultPageSize)) /
       (1024.0 * 1024.0);
@@ -39,6 +42,7 @@ int main() {
             << "[CRC32C 4KiB] iterations=" << kCrcIterations << " elapsed=" << crc_sec
             << "s throughput=" << (crc_mb / crc_sec) << " MiB/s (sink=" << crc_sink << ")\n";
 
+  // 2. Serialization round-trip
   constexpr std::size_t kSerIterations = 200000;
   const auto ser_start = Clock::now();
   std::uint64_t ser_sink = 0;
@@ -54,68 +58,86 @@ int main() {
     ser_sink += reader.ReadU32().value();
     ser_sink += reader.ReadString().value().size();
   }
-  const auto ser_end = Clock::now();
-  const double ser_sec = ElapsedSeconds(ser_start, ser_end);
+  const double ser_sec = ElapsedSeconds(ser_start, Clock::now());
   std::cout << "[Serialization RoundTrip] iterations=" << kSerIterations
             << " elapsed=" << ser_sec << "s rate="
             << (static_cast<double>(kSerIterations) / ser_sec) << " ops/s (sink=" << ser_sink
             << ")\n";
 
+  // 3. DiskManager + PageManager + HeapTable + BTreeIndex + BufferPoolManager
   const std::filesystem::path db_path =
-      std::filesystem::temp_directory_path() / "reltran_p1_m5_bench.reltran";
+      std::filesystem::temp_directory_path() / "reltran_p2_m6_bench.reltran";
   std::error_code ec;
   std::filesystem::remove(db_path, ec);
 
-  constexpr std::uint32_t kNumPages = 1000;
   auto dm_res = reltran::DiskManager::Create(db_path, reltran::kDefaultPageSize);
-  if (!dm_res.ok()) {
-    std::cerr << "DiskManager::Create failed: " << dm_res.error().ToString() << '\n';
-    return 1;
-  }
-  reltran::DiskManager dm = std::move(dm_res.value());
+  if (!dm_res.ok()) return 1;
+  auto pm_res = reltran::PageManager::Initialize(std::move(dm_res.value()));
+  if (!pm_res.ok()) return 1;
+  reltran::PageManager pm = std::move(pm_res.value());
 
-  const auto alloc_start = Clock::now();
-  for (std::uint32_t i = 0; i < kNumPages; ++i) {
-    if (!dm.AllocatePage().ok()) {
-      std::cerr << "AllocatePage failed\n";
-      return 1;
-    }
-  }
-  const auto alloc_end = Clock::now();
-  std::cout << "[DiskManager Allocate] pages=" << kNumPages
-            << " elapsed=" << ElapsedSeconds(alloc_start, alloc_end) << "s\n";
+  // HeapTable insert + scan
+  constexpr int kHeapRows = 2000;
+  auto table_res = reltran::HeapTable::Create(pm);
+  if (!table_res.ok()) return 1;
+  reltran::HeapTable table = std::move(table_res.value());
 
-  reltran::Page page(reltran::kDefaultPageSize);
-  const auto write_start = Clock::now();
-  for (std::uint32_t i = 0; i < kNumPages; ++i) {
-    page.Reset(reltran::PageId(i), reltran::PageType::kRaw);
-    if (!dm.WritePage(page).ok()) {
-      std::cerr << "WritePage failed\n";
-      return 1;
-    }
+  const std::vector<std::byte> row_bytes(64, std::byte{0x33});
+  const auto heap_ins_start = Clock::now();
+  for (int i = 0; i < kHeapRows; ++i) {
+    if (!table.Insert(row_bytes).ok()) return 1;
   }
-  (void)dm.Sync();
-  const auto write_end = Clock::now();
-  const double write_sec = ElapsedSeconds(write_start, write_end);
-  const double disk_mb =
-      (static_cast<double>(kNumPages) * static_cast<double>(reltran::kDefaultPageSize)) /
-      (1024.0 * 1024.0);
-  std::cout << "[DiskManager Write+Sync] pages=" << kNumPages << " elapsed=" << write_sec
-            << "s throughput=" << (disk_mb / write_sec) << " MiB/s\n";
+  const double heap_ins_sec = ElapsedSeconds(heap_ins_start, Clock::now());
+  std::cout << "[HeapTable Insert] rows=" << kHeapRows << " elapsed=" << heap_ins_sec
+            << "s rate=" << (static_cast<double>(kHeapRows) / heap_ins_sec) << " rows/s\n";
 
-  const auto read_start = Clock::now();
-  for (std::uint32_t i = 0; i < kNumPages; ++i) {
-    if (!dm.ReadPage(reltran::PageId(i), page).ok()) {
-      std::cerr << "ReadPage failed\n";
-      return 1;
-    }
+  const auto heap_scan_start = Clock::now();
+  std::size_t scanned = 0;
+  (void)table.Scan([&](reltran::RecordId, std::span<const std::byte>) {
+    ++scanned;
+    return true;
+  });
+  const double heap_scan_sec = ElapsedSeconds(heap_scan_start, Clock::now());
+  std::cout << "[HeapTable Scan] rows=" << scanned << " elapsed=" << heap_scan_sec
+            << "s rate=" << (static_cast<double>(scanned) / heap_scan_sec) << " rows/s\n";
+
+  // BTreeIndex insert + lookup
+  constexpr int kBTreeKeys = 2000;
+  auto bt_res = reltran::BTreeIndex::Create(pm);
+  if (!bt_res.ok()) return 1;
+  reltran::BTreeIndex bt = std::move(bt_res.value());
+
+  const auto bt_ins_start = Clock::now();
+  for (int i = 1; i <= kBTreeKeys; ++i) {
+    if (!bt.Insert(i, reltran::RecordId{reltran::PageId(1), reltran::SlotId(1)}).ok()) return 1;
   }
-  const auto read_end = Clock::now();
-  const double read_sec = ElapsedSeconds(read_start, read_end);
-  std::cout << "[DiskManager Read+Verify] pages=" << kNumPages << " elapsed=" << read_sec
-            << "s throughput=" << (disk_mb / read_sec) << " MiB/s\n";
+  const double bt_ins_sec = ElapsedSeconds(bt_ins_start, Clock::now());
+  std::cout << "[BTreeIndex Insert] keys=" << kBTreeKeys << " elapsed=" << bt_ins_sec
+            << "s rate=" << (static_cast<double>(kBTreeKeys) / bt_ins_sec) << " ops/s\n";
 
-  (void)dm.Close();
+  const auto bt_get_start = Clock::now();
+  std::size_t hits = 0;
+  for (int i = 1; i <= kBTreeKeys; ++i) {
+    if (bt.Get(i).ok()) ++hits;
+  }
+  const double bt_get_sec = ElapsedSeconds(bt_get_start, Clock::now());
+  std::cout << "[BTreeIndex Get] keys=" << hits << " elapsed=" << bt_get_sec
+            << "s rate=" << (static_cast<double>(hits) / bt_get_sec) << " ops/s\n";
+
+  // BufferPoolManager hot cache hit
+  reltran::BufferPoolManager bpm(pm, 64, 2);
+  const reltran::PageId hot_pid = bt.RootPageId();
+  constexpr int kBpmHits = 100000;
+  const auto bpm_start = Clock::now();
+  for (int i = 0; i < kBpmHits; ++i) {
+    auto g = bpm.FetchPage(hot_pid);
+    if (!g.ok()) return 1;
+  }
+  const double bpm_sec = ElapsedSeconds(bpm_start, Clock::now());
+  std::cout << "[BufferPool HotHit] fetches=" << kBpmHits << " elapsed=" << bpm_sec
+            << "s rate=" << (static_cast<double>(kBpmHits) / bpm_sec) << " fetches/s\n";
+
+  (void)pm.Close();
   std::filesystem::remove(db_path, ec);
   return 0;
 }
