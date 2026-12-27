@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P3-M2)
+- SQL three-valued logic (`TriBool`), numeric coercion, checked arithmetic, division-by-zero/NaN handling, and value comparison (`sql_types.hpp`, `sql_types.cpp`).
+- Semantic binder (`sql_binder.hpp`, `sql_binder.cpp`) resolving tables, aliases, wildcards, column types, aggregates, and `GROUP BY`/`ORDER BY` rules.
+- Unit tests in `tests/sql_binder_test.cpp`.
+
 ### Added (P3-M1)
 - Original SQL lexer (`sql_lexer.hpp`, `sql_lexer.cpp`) with source locations, comments, escaped quotes, and token/size limits.
 - Strongly typed `std::unique_ptr`/`std::variant` SQL AST (`sql_ast.hpp`) and recursive-descent/precedence-climbing parser (`sql_parser.hpp`, `sql_parser.cpp`).

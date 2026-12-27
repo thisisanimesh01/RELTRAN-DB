@@ -4,6 +4,9 @@
 
 ## Implemented Features
 
+- **Semantic Binding & Type Checking (P3-M2)**:
+  - SQL three-valued logic (`TRUE`, `FALSE`, `UNKNOWN`), numeric coercion, checked arithmetic, and `NaN`/division-by-zero guards.
+  - Semantic binder for table/column resolution, wildcard expansion, aggregate placement, and `GROUP BY` validation.
 - **SQL Lexer, Parser & AST (P3-M1)**:
   - Original SQL lexer with source locations, comments, escaped quotes, and explicit token/byte limits.
   - Recursive-descent & precedence-climbing parser producing an ownership-safe `std::unique_ptr`/`std::variant` AST.
@@ -72,7 +75,7 @@ Run the CLI binary:
 ## Development Status
 
 - **Current Phase**: Phase 3 — SQL Processing and Query Execution
-- **Active Milestone**: P3-M1 (SQL lexer, parser and AST)
+- **Active Milestone**: P3-M2 (Semantic binding and type checking)
 
 ## Known Limitations
 
