@@ -58,7 +58,22 @@ ctest --test-dir build/coverage --output-on-failure
 
 The Cobertura XML and gcovr summary cover all production code under `src/` and
 `include/`. The `include/` filter retains template implementations; only test,
-benchmark, and generated build files are outside the production filters. The
-initial measured line/branch baseline and least-covered modules will be
-recorded here from the first successful GCC 13 CI report. No coverage
-threshold is configured.
+benchmark, and generated build files are outside the production filters.
+
+The first successful GCC 13 CI report, generated from commit
+`2375e391447293e9640cc09128a8f4f8ef858f5d`, measured:
+
+- Line coverage: 2,332 / 2,935 (79.5%)
+- Branch coverage: 2,047 / 5,798 (35.3%)
+
+These are separate gcovr measurements from the same Cobertura report. Branch
+coverage counts branch outcomes and should not be read as a subset or
+re-expression of line coverage. The least-covered production files by line
+coverage were `src/main.cpp` (0.0%), `src/error.cpp` (35.0%), and
+`src/logger.cpp` (54.5%). Among headers, `include/reltran/types.hpp` was at
+69.6% and `include/reltran/checked_math.hpp` at 70.2%. In particular, the
+current CTest workload does not exercise the CLI entry point in `src/main.cpp`.
+
+The Codecov OIDC upload for this report was accepted and queued successfully:
+[commit report](https://app.codecov.io/github/thisisanimesh01/reltran-db/commit/2375e391447293e9640cc09128a8f4f8ef858f5d).
+No coverage threshold is configured.
