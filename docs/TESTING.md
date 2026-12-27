@@ -74,6 +74,17 @@ coverage were `src/main.cpp` (0.0%), `src/error.cpp` (35.0%), and
 69.6% and `include/reltran/checked_math.hpp` at 70.2%. In particular, the
 current CTest workload does not exercise the CLI entry point in `src/main.cpp`.
 
+The successful follow-up report for docs-only commit
+`e6889da2c3397542d688eed86a0d27cc97045d19` measured 2,324 / 2,935 lines
+(79.2%) and 2,041 / 5,798 branches (35.2%). Comparing the two Cobertura
+artifacts, the totals varied by 8 covered lines and 6 covered branch outcomes;
+the per-file coverage rates changed only for `src/buffer_pool.cpp` and
+`src/lru_k_replacer.cpp`. The reason for this same-source run-to-run variation
+has not been established, so the first report remains the initial baseline and
+no threshold is inferred from either result.
+
 The Codecov OIDC upload for this report was accepted and queued successfully:
 [commit report](https://app.codecov.io/github/thisisanimesh01/reltran-db/commit/2375e391447293e9640cc09128a8f4f8ef858f5d).
+The follow-up report is available at
+[its commit report](https://app.codecov.io/github/thisisanimesh01/reltran-db/commit/e6889da2c3397542d688eed86a0d27cc97045d19).
 No coverage threshold is configured.
