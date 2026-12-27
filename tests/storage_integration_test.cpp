@@ -5,6 +5,7 @@
 #include "reltran/heap_table.hpp"
 #include "reltran/page_manager.hpp"
 #include "reltran/schema.hpp"
+#include "reltran/storage_engine.hpp"
 
 #include <gtest/gtest.h>
 
@@ -35,8 +36,8 @@ struct ScopedTempDb {
   }
 };
 
-TEST(StorageIntegrationTest, EndToEndCatalogHeapAndBTreeAcrossReopen) {
-  ScopedTempDb db{MakeTempDbPath("e2e")};
+TEST(StorageIntegrationTest, StorageEngineCoordinatesTablesIndexesAndRelocation) {
+  ScopedTempDb db{MakeTempDbPath("engine")};
 
   Schema schema({
       Column{"id", ColumnType::kInt64, false, 0},
@@ -46,90 +47,70 @@ TEST(StorageIntegrationTest, EndToEndCatalogHeapAndBTreeAcrossReopen) {
 
   std::map<std::int64_t, std::string> expected_bios;
   {
-    auto dm = DiskManager::Create(db.path, 1024);
-    ASSERT_TRUE(dm.ok());
-    auto pm_res = PageManager::Initialize(std::move(dm.value()));
-    ASSERT_TRUE(pm_res.ok());
-    PageManager pm = std::move(pm_res.value());
+    auto engine_res = StorageEngine::Create(db.path, 1024, 64);
+    ASSERT_TRUE(engine_res.ok());
+    auto engine = std::move(engine_res.value());
 
-    auto cat_res = Catalog::Initialize(pm);
-    ASSERT_TRUE(cat_res.ok());
-    Catalog cat = std::move(cat_res.value());
+    ASSERT_TRUE(engine->CreateTable("profiles", schema).ok());
+    ASSERT_TRUE(engine->CreateIndex("idx_profiles_id", "profiles", "id", true, true).ok());
 
-    ASSERT_TRUE(cat.CreateTable("profiles", schema).ok());
-    auto bt_res = BTreeIndex::Create(pm);
-    ASSERT_TRUE(bt_res.ok());
-    BTreeIndex bt = std::move(bt_res.value());
+    // Unsupported key type (VARCHAR) is explicitly rejected.
+    EXPECT_EQ(engine->CreateIndex("idx_profiles_bio", "profiles", "bio").error().code(),
+              ErrorCode::kInvalidArgument);
 
-    auto imeta = cat.CreateIndex("idx_profiles_id", "profiles", "id", bt.RootPageId());
-    ASSERT_TRUE(imeta.ok());
-
-    auto table_res = cat.OpenTable("profiles");
-    ASSERT_TRUE(table_res.ok());
-    HeapTable table = std::move(table_res.value());
-
-    for (std::int64_t id = 1; id <= 150; ++id) {
+    std::map<std::int64_t, RecordId> rids;
+    for (std::int64_t id = 1; id <= 120; ++id) {
       std::string bio = "bio_" + std::to_string(id);
-      auto tup = schema.EncodeTuple(std::vector<Value>{
-          Value::Int64(id), Value::Float64(static_cast<double>(id) * 1.5), Value::Varchar(bio)});
-      ASSERT_TRUE(tup.ok());
-      auto rid = table.Insert(tup.value());
+      auto rid = engine->InsertRow(
+          "profiles", std::vector<Value>{Value::Int64(id),
+                                         Value::Float64(static_cast<double>(id) * 1.5),
+                                         Value::Varchar(bio)});
       ASSERT_TRUE(rid.ok());
-      ASSERT_TRUE(bt.Insert(id, rid.value()).ok());
+      rids[id] = rid.value();
       expected_bios[id] = bio;
     }
 
-    // Update 30 rows with larger payloads (may relocate) and update B+ tree RecordId.
+    // Duplicate indexed key is rejected without leaving partial heap/index state.
+    EXPECT_EQ(engine
+                  ->InsertRow("profiles",
+                              std::vector<Value>{Value::Int64(42), Value::Float64(0.0),
+                                                 Value::Varchar("dup")})
+                  .error()
+                  .code(),
+              ErrorCode::kAlreadyExists);
+
+    // Update 30 rows with larger payloads (triggers relocation and automatic index update).
     for (std::int64_t id = 10; id < 40; ++id) {
-      auto old_rid = bt.Get(id);
-      ASSERT_TRUE(old_rid.ok());
       std::string new_bio = "updated_" + std::to_string(id) + "_" + std::string(150, 'X');
-      auto tup = schema.EncodeTuple(std::vector<Value>{
-          Value::Int64(id), Value::Float64(99.9), Value::Varchar(new_bio)});
-      ASSERT_TRUE(tup.ok());
-      auto new_rid = table.Update(old_rid.value(), tup.value());
+      auto new_rid = engine->UpdateRow(
+          "profiles", rids[id],
+          std::vector<Value>{Value::Int64(id), Value::Float64(99.9), Value::Varchar(new_bio)});
       ASSERT_TRUE(new_rid.ok());
-      if (new_rid.value() != old_rid.value()) {
-        ASSERT_TRUE(bt.Remove(id).ok());
-        ASSERT_TRUE(bt.Insert(id, new_rid.value()).ok());
-      }
+      rids[id] = new_rid.value();
       expected_bios[id] = new_bio;
     }
 
-    // Delete 30 rows from both HeapTable and B+ tree.
-    for (std::int64_t id = 100; id < 130; ++id) {
-      auto rid = bt.Get(id);
-      ASSERT_TRUE(rid.ok());
-      ASSERT_TRUE(table.Delete(rid.value()).ok());
-      ASSERT_TRUE(bt.Remove(id).ok());
+    // Delete 30 rows via StorageEngine.
+    for (std::int64_t id = 80; id < 110; ++id) {
+      ASSERT_TRUE(engine->DeleteRow("profiles", rids[id]).ok());
       expected_bios.erase(id);
     }
 
-    ASSERT_TRUE(cat.UpdateIndexRoot(imeta.value().id, bt.RootPageId()).ok());
-    ASSERT_TRUE(bt.VerifyInvariants().ok());
-    ASSERT_TRUE(pm.Sync().ok());
+    ASSERT_TRUE(engine->Close().ok());
   }
 
-  // Reopen and verify all 120 surviving rows via B+ tree -> HeapTable lookup.
+  // Reopen and verify all 90 surviving rows via B+ tree -> HeapTable lookup.
   {
-    auto dm = DiskManager::Open(db.path);
-    ASSERT_TRUE(dm.ok());
-    auto pm_res = PageManager::Initialize(std::move(dm.value()));
-    ASSERT_TRUE(pm_res.ok());
-    PageManager pm = std::move(pm_res.value());
+    auto engine_res = StorageEngine::Open(db.path, 64);
+    ASSERT_TRUE(engine_res.ok());
+    auto engine = std::move(engine_res.value());
 
-    auto cat_res = Catalog::Initialize(pm);
-    ASSERT_TRUE(cat_res.ok());
-    Catalog cat = std::move(cat_res.value());
-
-    auto imeta = cat.GetIndex("idx_profiles_id");
-    ASSERT_TRUE(imeta.ok());
-    auto bt_res = BTreeIndex::Open(pm, imeta.value().root_page_id);
+    auto bt_res = engine->OpenIndex("idx_profiles_id");
     ASSERT_TRUE(bt_res.ok());
     BTreeIndex bt = std::move(bt_res.value());
     ASSERT_TRUE(bt.VerifyInvariants().ok());
 
-    auto table_res = cat.OpenTable("profiles");
+    auto table_res = engine->OpenTable("profiles");
     ASSERT_TRUE(table_res.ok());
     HeapTable table = std::move(table_res.value());
 
@@ -143,7 +124,7 @@ TEST(StorageIntegrationTest, EndToEndCatalogHeapAndBTreeAcrossReopen) {
       EXPECT_EQ(row.value()[0].AsInt64(), id);
       EXPECT_EQ(row.value()[2].AsVarchar(), bio);
     }
-    EXPECT_EQ(bt.Get(105).error().code(), ErrorCode::kNotFound);
+    EXPECT_EQ(bt.Get(95).error().code(), ErrorCode::kNotFound);
   }
 }
 
@@ -154,8 +135,9 @@ TEST(StorageIntegrationTest, RandomizedBTreeOracleStressTest) {
   auto pm_res = PageManager::Initialize(std::move(dm.value()));
   ASSERT_TRUE(pm_res.ok());
   PageManager pm = std::move(pm_res.value());
+  BufferPoolManager bpm(pm, 64, 2);
 
-  auto bt_res = BTreeIndex::Create(pm);
+  auto bt_res = BTreeIndex::Create(bpm);
   ASSERT_TRUE(bt_res.ok());
   BTreeIndex bt = std::move(bt_res.value());
 
@@ -220,7 +202,6 @@ TEST(StorageIntegrationTest, BufferPoolDetectsCorruptedPageOnDisk) {
     ASSERT_TRUE(bpm.FlushAllPages().ok());
   }
 
-  // Flip a byte inside pid on disk.
   {
     auto fh = FileHandle::Open(db.path, false);
     ASSERT_TRUE(fh.ok());

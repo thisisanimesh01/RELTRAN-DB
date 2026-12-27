@@ -1,4 +1,5 @@
 #include "reltran/btree_index.hpp"
+#include "reltran/buffer_pool.hpp"
 
 #include "reltran/page_manager.hpp"
 
@@ -42,8 +43,9 @@ TEST(BTreeIndexTest, InsertLookupRangeScanAndReopenWithSplits) {
     auto pm_res = PageManager::Initialize(std::move(dm.value()));
     ASSERT_TRUE(pm_res.ok());
     PageManager pm = std::move(pm_res.value());
+    BufferPoolManager bpm(pm, 64, 2);
 
-    auto bt_res = BTreeIndex::Create(pm);
+    auto bt_res = BTreeIndex::Create(bpm);
     ASSERT_TRUE(bt_res.ok());
     BTreeIndex bt = std::move(bt_res.value());
 
@@ -62,7 +64,7 @@ TEST(BTreeIndexTest, InsertLookupRangeScanAndReopenWithSplits) {
 
     root_pid = bt.RootPageId();
     ASSERT_TRUE(pm.SetCatalogRootPage(root_pid).ok());
-    ASSERT_TRUE(pm.Sync().ok());
+    ASSERT_TRUE(bpm.FlushAllPages().ok());
   }
 
   {
@@ -71,8 +73,9 @@ TEST(BTreeIndexTest, InsertLookupRangeScanAndReopenWithSplits) {
     auto pm_res = PageManager::Initialize(std::move(dm.value()));
     ASSERT_TRUE(pm_res.ok());
     PageManager pm = std::move(pm_res.value());
+    BufferPoolManager bpm(pm, 64, 2);
 
-    auto bt_res = BTreeIndex::Open(pm, pm.CatalogRootPage());
+    auto bt_res = BTreeIndex::Open(bpm, pm.CatalogRootPage());
     ASSERT_TRUE(bt_res.ok());
     BTreeIndex bt = std::move(bt_res.value());
     ASSERT_TRUE(bt.VerifyInvariants().ok());
@@ -101,8 +104,9 @@ TEST(BTreeIndexTest, DeleteRedistributeMergeAndCollapseRoot) {
   auto pm_res = PageManager::Initialize(std::move(dm.value()));
   ASSERT_TRUE(pm_res.ok());
   PageManager pm = std::move(pm_res.value());
+  BufferPoolManager bpm(pm, 64, 2);
 
-  auto bt_res = BTreeIndex::Create(pm);
+  auto bt_res = BTreeIndex::Create(bpm);
   ASSERT_TRUE(bt_res.ok());
   BTreeIndex bt = std::move(bt_res.value());
 

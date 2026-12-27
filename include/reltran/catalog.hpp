@@ -1,8 +1,8 @@
 #pragma once
 
+#include "reltran/buffer_pool.hpp"
 #include "reltran/error.hpp"
 #include "reltran/heap_table.hpp"
-#include "reltran/page_manager.hpp"
 #include "reltran/schema.hpp"
 #include "reltran/types.hpp"
 
@@ -27,12 +27,14 @@ struct IndexMetadata {
   TableId table_id{TableId::Invalid()};
   std::string column_name;
   PageId root_page_id{PageId::Invalid()};
+  bool unique{true};
+  bool is_primary_key{false};
 };
 
-/// Persistent system catalog storing table and index metadata inside PageManager.
+/// Persistent system catalog storing table and index metadata via BufferPoolManager.
 class Catalog {
  public:
-  [[nodiscard]] static Result<Catalog> Initialize(PageManager& pm);
+  [[nodiscard]] static Result<Catalog> Initialize(BufferPoolManager& bpm);
 
   [[nodiscard]] Result<TableMetadata> CreateTable(std::string_view name, Schema schema);
   Status DropTable(std::string_view name);
@@ -46,16 +48,18 @@ class Catalog {
   [[nodiscard]] Result<IndexMetadata> CreateIndex(std::string_view name,
                                                   std::string_view table_name,
                                                   std::string_view column_name,
-                                                  PageId root_page_id);
+                                                  PageId root_page_id,
+                                                  bool unique = true,
+                                                  bool is_primary_key = false);
   Status UpdateIndexRoot(IndexId id, PageId new_root_page_id);
   Status DropIndex(std::string_view name);
   [[nodiscard]] Result<IndexMetadata> GetIndex(std::string_view name) const;
   [[nodiscard]] std::vector<IndexMetadata> ListIndexesForTable(TableId table_id) const;
 
  private:
-  Catalog(PageManager& pm, PageId header_page_id, std::uint32_t next_table_id,
+  Catalog(BufferPoolManager& bpm, PageId header_page_id, std::uint32_t next_table_id,
           std::uint32_t next_index_id, HeapTable tables_heap, HeapTable indexes_heap)
-      : pm_(&pm),
+      : bpm_(&bpm),
         header_page_id_(header_page_id),
         next_table_id_(next_table_id),
         next_index_id_(next_index_id),
@@ -65,7 +69,7 @@ class Catalog {
   Status PersistHeader();
   Status LoadEntries();
 
-  PageManager* pm_;
+  BufferPoolManager* bpm_;
   PageId header_page_id_;
   std::uint32_t next_table_id_{1};
   std::uint32_t next_index_id_{1};

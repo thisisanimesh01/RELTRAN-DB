@@ -4,32 +4,50 @@
 #include "reltran/serialization.hpp"
 
 #include <algorithm>
-#include <limits>
 #include <optional>
 
 namespace reltran {
 
 namespace {
 constexpr std::size_t kNodeHeaderSize = 8;
-constexpr std::size_t kLeafEntrySize = 14;      // int64_t + uint32_t + uint16_t
-constexpr std::size_t kInternalEntrySize = 12;  // int64_t + uint32_t
+constexpr std::size_t kLeafEntrySize = 14;
+constexpr std::size_t kInternalEntrySize = 12;
 }  // namespace
 
+Result<std::int64_t> BTreeIndex::ExtractKey(const Value& val) {
+  if (val.IsNull()) {
+    return Result<std::int64_t>::Err(ErrorCode::kInvalidArgument,
+                                     "NULL values are not supported as B+ tree keys");
+  }
+  const auto t = val.Type();
+  if (t == ColumnType::kInt32) {
+    return static_cast<std::int64_t>(val.AsInt32());
+  }
+  if (t == ColumnType::kInt64) {
+    return val.AsInt64();
+  }
+  return Result<std::int64_t>::Err(ErrorCode::kInvalidArgument,
+                                   "unsupported column type for B+ tree index");
+}
+
 std::uint16_t BTreeIndex::LeafMaxKeys() const noexcept {
-  const std::size_t payload = pm_->PageSize() - Page::kHeaderSize;
+  const std::size_t payload = bpm_->PageSize() - Page::kHeaderSize;
   return static_cast<std::uint16_t>((payload - kNodeHeaderSize) / kLeafEntrySize);
 }
 
 std::uint16_t BTreeIndex::InternalMaxKeys() const noexcept {
-  const std::size_t payload = pm_->PageSize() - Page::kHeaderSize;
+  const std::size_t payload = bpm_->PageSize() - Page::kHeaderSize;
   return static_cast<std::uint16_t>((payload - kNodeHeaderSize) / kInternalEntrySize);
 }
 
-Result<BTreeIndex> BTreeIndex::Create(PageManager& pm) {
-  const auto pid_res = pm.AllocatePage(PageType::kBTreeLeaf);
-  if (!pid_res.ok()) return pid_res.error();
+Result<BTreeIndex> BTreeIndex::Create(BufferPoolManager& bpm) {
+  auto guard_res = bpm.NewPage(PageType::kBTreeLeaf);
+  if (!guard_res.ok()) return guard_res.error();
+  PageGuard guard = std::move(guard_res.value());
+  const PageId root_pid = guard.Id();
+  guard.Drop();
 
-  BTreeIndex tree(pm, pid_res.value());
+  BTreeIndex tree(bpm, root_pid);
   LeafNode root;
   root.max_keys = tree.LeafMaxKeys();
   root.next_leaf = PageId::Invalid();
@@ -39,23 +57,25 @@ Result<BTreeIndex> BTreeIndex::Create(PageManager& pm) {
   return tree;
 }
 
-Result<BTreeIndex> BTreeIndex::Open(PageManager& pm, PageId root_page_id) {
+Result<BTreeIndex> BTreeIndex::Open(BufferPoolManager& bpm, PageId root_page_id) {
   if (!root_page_id.IsValid()) {
     return Result<BTreeIndex>::Err(ErrorCode::kInvalidArgument, "invalid B+ tree root_page_id");
   }
-  Page p(pm.PageSize());
-  if (const Status s = pm.Disk().ReadPage(root_page_id, p); !s.ok()) {
-    return s.error();
-  }
-  if (p.Type() != PageType::kBTreeLeaf && p.Type() != PageType::kBTreeInternal) {
+  auto guard_res = bpm.FetchPage(root_page_id);
+  if (!guard_res.ok()) return guard_res.error();
+  const PageType ptype = guard_res.value().GetPage().Type();
+  if (ptype != PageType::kBTreeLeaf && ptype != PageType::kBTreeInternal) {
     return Result<BTreeIndex>::Err(ErrorCode::kCorruptedData, "invalid B+ tree root PageType");
   }
-  return BTreeIndex(pm, root_page_id);
+  return BTreeIndex(bpm, root_page_id);
 }
 
 Result<BTreeIndex::LeafNode> BTreeIndex::ReadLeaf(PageId pid) const {
-  Page p(pm_->PageSize());
-  if (const Status s = pm_->Disk().ReadPage(pid, p); !s.ok()) return s.error();
+  auto guard_res = bpm_->FetchPage(pid);
+  if (!guard_res.ok()) return guard_res.error();
+  PageGuard guard = std::move(guard_res.value());
+  const Page& p = guard.GetPage();
+
   if (p.Type() != PageType::kBTreeLeaf) {
     return Result<LeafNode>::Err(ErrorCode::kCorruptedData, "expected kBTreeLeaf page");
   }
@@ -81,13 +101,18 @@ Result<BTreeIndex::LeafNode> BTreeIndex::ReadLeaf(PageId pid) const {
     if (!k.ok() || !pid_val.ok() || !slot_val.ok()) {
       return Result<LeafNode>::Err(ErrorCode::kCorruptedData, "truncated B+ tree leaf entry");
     }
-    node.entries.push_back(LeafEntry{k.value(), RecordId{PageId(pid_val.value()), SlotId(slot_val.value())}});
+    node.entries.push_back(
+        LeafEntry{k.value(), RecordId{PageId(pid_val.value()), SlotId(slot_val.value())}});
   }
   return node;
 }
 
 Status BTreeIndex::WriteLeaf(PageId pid, const LeafNode& node) {
-  Page p(pm_->PageSize());
+  auto guard_res = bpm_->FetchPage(pid);
+  if (!guard_res.ok()) return Status(guard_res.error());
+  PageGuard guard = std::move(guard_res.value());
+
+  Page& p = guard.GetPage();
   p.Reset(pid, PageType::kBTreeLeaf);
   SpanWriter w(p.Payload());
   if (const Status s = w.WriteU16(static_cast<std::uint16_t>(node.entries.size())); !s.ok()) return s;
@@ -98,12 +123,16 @@ Status BTreeIndex::WriteLeaf(PageId pid, const LeafNode& node) {
     if (const Status s = w.WriteU32(e.value.page_id.value()); !s.ok()) return s;
     if (const Status s = w.WriteU16(e.value.slot_id.value()); !s.ok()) return s;
   }
-  return pm_->Disk().WritePage(p);
+  guard.MarkDirty();
+  return Status::Ok();
 }
 
 Result<BTreeIndex::InternalNode> BTreeIndex::ReadInternal(PageId pid) const {
-  Page p(pm_->PageSize());
-  if (const Status s = pm_->Disk().ReadPage(pid, p); !s.ok()) return s.error();
+  auto guard_res = bpm_->FetchPage(pid);
+  if (!guard_res.ok()) return guard_res.error();
+  PageGuard guard = std::move(guard_res.value());
+  const Page& p = guard.GetPage();
+
   if (p.Type() != PageType::kBTreeInternal) {
     return Result<InternalNode>::Err(ErrorCode::kCorruptedData, "expected kBTreeInternal page");
   }
@@ -137,7 +166,11 @@ Result<BTreeIndex::InternalNode> BTreeIndex::ReadInternal(PageId pid) const {
 }
 
 Status BTreeIndex::WriteInternal(PageId pid, const InternalNode& node) {
-  Page p(pm_->PageSize());
+  auto guard_res = bpm_->FetchPage(pid);
+  if (!guard_res.ok()) return Status(guard_res.error());
+  PageGuard guard = std::move(guard_res.value());
+
+  Page& p = guard.GetPage();
   p.Reset(pid, PageType::kBTreeInternal);
   SpanWriter w(p.Payload());
   if (const Status s = w.WriteU16(static_cast<std::uint16_t>(node.entries.size())); !s.ok()) return s;
@@ -147,7 +180,8 @@ Status BTreeIndex::WriteInternal(PageId pid, const InternalNode& node) {
     if (const Status s = w.WriteI64(k); !s.ok()) return s;
     if (const Status s = w.WriteU32(rchild.value()); !s.ok()) return s;
   }
-  return pm_->Disk().WritePage(p);
+  guard.MarkDirty();
+  return Status::Ok();
 }
 
 Result<PageId> BTreeIndex::FindLeafPath(std::int64_t key,
@@ -156,20 +190,23 @@ Result<PageId> BTreeIndex::FindLeafPath(std::int64_t key,
     path_out->clear();
   }
   PageId cur = root_page_id_;
-  Page p(pm_->PageSize());
   while (true) {
-    if (const Status s = pm_->Disk().ReadPage(cur, p); !s.ok()) return s.error();
-    if (p.Type() == PageType::kBTreeLeaf) {
+    PageType ptype = PageType::kInvalid;
+    {
+      auto guard_res = bpm_->FetchPage(cur);
+      if (!guard_res.ok()) return guard_res.error();
+      ptype = guard_res.value().GetPage().Type();
+    }
+    if (ptype == PageType::kBTreeLeaf) {
       return cur;
     }
-    if (p.Type() != PageType::kBTreeInternal) {
+    if (ptype != PageType::kBTreeInternal) {
       return Result<PageId>::Err(ErrorCode::kCorruptedData, "unexpected PageType in B+ tree");
     }
     const auto node_res = ReadInternal(cur);
     if (!node_res.ok()) return node_res.error();
     const auto& node = node_res.value();
 
-    // Find first separator > key; child_idx = distance from begin.
     const auto it = std::upper_bound(
         node.entries.begin(), node.entries.end(), key,
         [](std::int64_t k, const auto& entry) { return k < entry.first; });
@@ -248,9 +285,10 @@ Status BTreeIndex::Insert(std::int64_t key, RecordId value) {
   }
 
   // Split leaf into left (leaf_pid) and right (new_leaf_pid).
-  const auto new_leaf_res = pm_->AllocatePage(PageType::kBTreeLeaf);
-  if (!new_leaf_res.ok()) return Status(new_leaf_res.error());
-  const PageId right_pid = new_leaf_res.value();
+  auto right_guard_res = bpm_->NewPage(PageType::kBTreeLeaf);
+  if (!right_guard_res.ok()) return Status(right_guard_res.error());
+  const PageId right_pid = right_guard_res.value().Id();
+  right_guard_res.value().Drop();
 
   const std::size_t mid = leaf.entries.size() / 2;
   LeafNode right_leaf;
@@ -273,10 +311,10 @@ Status BTreeIndex::InsertIntoParent(std::vector<PathStep>& path,
                                     std::int64_t key,
                                     PageId right_child) {
   if (path.empty()) {
-    // Old root split: create new internal root.
-    const auto new_root_res = pm_->AllocatePage(PageType::kBTreeInternal);
-    if (!new_root_res.ok()) return Status(new_root_res.error());
-    const PageId new_root_pid = new_root_res.value();
+    auto root_guard_res = bpm_->NewPage(PageType::kBTreeInternal);
+    if (!root_guard_res.ok()) return Status(root_guard_res.error());
+    const PageId new_root_pid = root_guard_res.value().Id();
+    root_guard_res.value().Drop();
 
     InternalNode new_root;
     new_root.max_keys = InternalMaxKeys();
@@ -301,10 +339,10 @@ Status BTreeIndex::InsertIntoParent(std::vector<PathStep>& path,
     return WriteInternal(parent_step.page_id, parent);
   }
 
-  // Split internal node.
-  const auto new_int_res = pm_->AllocatePage(PageType::kBTreeInternal);
-  if (!new_int_res.ok()) return Status(new_int_res.error());
-  const PageId right_pid = new_int_res.value();
+  auto right_guard_res = bpm_->NewPage(PageType::kBTreeInternal);
+  if (!right_guard_res.ok()) return Status(right_guard_res.error());
+  const PageId right_pid = right_guard_res.value().Id();
+  right_guard_res.value().Drop();
 
   const std::size_t mid = parent.entries.size() / 2;
   const std::int64_t promoted_key = parent.entries[mid].first;
@@ -346,7 +384,6 @@ Status BTreeIndex::Remove(std::int64_t key) {
     return WriteLeaf(leaf_pid, leaf);
   }
 
-  // Leaf underflowed; consult parent.
   const PathStep parent_step = path.back();
   auto parent_res = ReadInternal(parent_step.page_id);
   if (!parent_res.ok()) return Status(parent_res.error());
@@ -354,7 +391,6 @@ Status BTreeIndex::Remove(std::int64_t key) {
 
   const std::size_t cidx = parent_step.child_index;
 
-  // Try borrowing from left sibling.
   if (cidx > 0) {
     const PageId left_pid = (cidx == 1) ? parent.leftmost_child : parent.entries[cidx - 2].second;
     auto left_res = ReadLeaf(left_pid);
@@ -370,7 +406,6 @@ Status BTreeIndex::Remove(std::int64_t key) {
     }
   }
 
-  // Try borrowing from right sibling.
   if (cidx < parent.entries.size()) {
     const PageId right_pid = parent.entries[cidx].second;
     auto right_res = ReadLeaf(right_pid);
@@ -386,7 +421,6 @@ Status BTreeIndex::Remove(std::int64_t key) {
     }
   }
 
-  // Must merge: merge into left sibling if cidx > 0, else merge right sibling into leaf.
   if (cidx > 0) {
     const PageId left_pid = (cidx == 1) ? parent.leftmost_child : parent.entries[cidx - 2].second;
     auto left_res = ReadLeaf(left_pid);
@@ -396,7 +430,7 @@ Status BTreeIndex::Remove(std::int64_t key) {
     left.entries.insert(left.entries.end(), leaf.entries.begin(), leaf.entries.end());
     left.next_leaf = leaf.next_leaf;
     if (const Status s = WriteLeaf(left_pid, left); !s.ok()) return s;
-    if (const Status s = pm_->DeallocatePage(leaf_pid); !s.ok()) return s;
+    if (const Status s = bpm_->DeletePage(leaf_pid); !s.ok()) return s;
 
     parent.entries.erase(parent.entries.begin() + static_cast<std::ptrdiff_t>(cidx - 1));
     if (const Status s = WriteInternal(parent_step.page_id, parent); !s.ok()) return s;
@@ -409,7 +443,7 @@ Status BTreeIndex::Remove(std::int64_t key) {
     leaf.entries.insert(leaf.entries.end(), right.entries.begin(), right.entries.end());
     leaf.next_leaf = right.next_leaf;
     if (const Status s = WriteLeaf(leaf_pid, leaf); !s.ok()) return s;
-    if (const Status s = pm_->DeallocatePage(right_pid); !s.ok()) return s;
+    if (const Status s = bpm_->DeletePage(right_pid); !s.ok()) return s;
 
     parent.entries.erase(parent.entries.begin());
     if (const Status s = WriteInternal(parent_step.page_id, parent); !s.ok()) return s;
@@ -430,10 +464,9 @@ Status BTreeIndex::HandleInternalUnderflow(std::vector<PathStep>& path) {
   InternalNode cur = std::move(cur_res.value());
 
   if (path.empty()) {
-    // cur is the root. If it has 0 keys, collapse root to leftmost_child.
     if (cur.entries.empty()) {
       const PageId new_root = cur.leftmost_child;
-      if (const Status s = pm_->DeallocatePage(cur_step.page_id); !s.ok()) return s;
+      if (const Status s = bpm_->DeletePage(cur_step.page_id); !s.ok()) return s;
       root_page_id_ = new_root;
     }
     return Status::Ok();
@@ -450,7 +483,6 @@ Status BTreeIndex::HandleInternalUnderflow(std::vector<PathStep>& path) {
   InternalNode parent = std::move(parent_res.value());
   const std::size_t cidx = parent_step.child_index;
 
-  // Borrow from left internal sibling.
   if (cidx > 0) {
     const PageId left_pid = (cidx == 1) ? parent.leftmost_child : parent.entries[cidx - 2].second;
     auto left_res = ReadInternal(left_pid);
@@ -470,7 +502,6 @@ Status BTreeIndex::HandleInternalUnderflow(std::vector<PathStep>& path) {
     }
   }
 
-  // Borrow from right internal sibling.
   if (cidx < parent.entries.size()) {
     const PageId right_pid = parent.entries[cidx].second;
     auto right_res = ReadInternal(right_pid);
@@ -489,7 +520,6 @@ Status BTreeIndex::HandleInternalUnderflow(std::vector<PathStep>& path) {
     }
   }
 
-  // Merge internal nodes.
   if (cidx > 0) {
     const PageId left_pid = (cidx == 1) ? parent.leftmost_child : parent.entries[cidx - 2].second;
     auto left_res = ReadInternal(left_pid);
@@ -499,7 +529,7 @@ Status BTreeIndex::HandleInternalUnderflow(std::vector<PathStep>& path) {
     left.entries.emplace_back(parent.entries[cidx - 1].first, cur.leftmost_child);
     left.entries.insert(left.entries.end(), cur.entries.begin(), cur.entries.end());
     if (const Status s = WriteInternal(left_pid, left); !s.ok()) return s;
-    if (const Status s = pm_->DeallocatePage(cur_step.page_id); !s.ok()) return s;
+    if (const Status s = bpm_->DeletePage(cur_step.page_id); !s.ok()) return s;
 
     parent.entries.erase(parent.entries.begin() + static_cast<std::ptrdiff_t>(cidx - 1));
     if (const Status s = WriteInternal(parent_step.page_id, parent); !s.ok()) return s;
@@ -512,13 +542,44 @@ Status BTreeIndex::HandleInternalUnderflow(std::vector<PathStep>& path) {
     cur.entries.emplace_back(parent.entries[0].first, right.leftmost_child);
     cur.entries.insert(cur.entries.end(), right.entries.begin(), right.entries.end());
     if (const Status s = WriteInternal(cur_step.page_id, cur); !s.ok()) return s;
-    if (const Status s = pm_->DeallocatePage(right_pid); !s.ok()) return s;
+    if (const Status s = bpm_->DeletePage(right_pid); !s.ok()) return s;
 
     parent.entries.erase(parent.entries.begin());
     if (const Status s = WriteInternal(parent_step.page_id, parent); !s.ok()) return s;
   }
 
   return HandleInternalUnderflow(path);
+}
+
+Status BTreeIndex::Drop() {
+  if (!root_page_id_.IsValid()) {
+    return Status::Ok();
+  }
+  std::vector<PageId> to_delete;
+  auto collect = [&](auto& self, PageId pid) -> Status {
+    PageType ptype = PageType::kInvalid;
+    {
+      auto guard_res = bpm_->FetchPage(pid);
+      if (!guard_res.ok()) return Status(guard_res.error());
+      ptype = guard_res.value().GetPage().Type();
+    }
+    if (ptype == PageType::kBTreeInternal) {
+      const auto int_res = ReadInternal(pid);
+      if (!int_res.ok()) return Status(int_res.error());
+      if (const Status s = self(self, int_res.value().leftmost_child); !s.ok()) return s;
+      for (const auto& [_, child] : int_res.value().entries) {
+        if (const Status s = self(self, child); !s.ok()) return s;
+      }
+    }
+    to_delete.push_back(pid);
+    return Status::Ok();
+  };
+  if (const Status s = collect(collect, root_page_id_); !s.ok()) return s;
+  for (const PageId pid : to_delete) {
+    if (const Status s = bpm_->DeletePage(pid); !s.ok()) return s;
+  }
+  root_page_id_ = PageId::Invalid();
+  return Status::Ok();
 }
 
 Status BTreeIndex::VerifyInvariants() const {
@@ -529,10 +590,14 @@ Status BTreeIndex::VerifyInvariants() const {
   auto check = [&](auto& self, PageId pid, std::size_t depth, bool is_root,
                    std::optional<std::int64_t> min_bound,
                    std::optional<std::int64_t> max_bound) -> Status {
-    Page p(pm_->PageSize());
-    if (const Status s = pm_->Disk().ReadPage(pid, p); !s.ok()) return s;
+    PageType ptype = PageType::kInvalid;
+    {
+      auto guard_res = bpm_->FetchPage(pid);
+      if (!guard_res.ok()) return Status(guard_res.error());
+      ptype = guard_res.value().GetPage().Type();
+    }
 
-    if (p.Type() == PageType::kBTreeLeaf) {
+    if (ptype == PageType::kBTreeLeaf) {
       if (!leaf_depth.has_value()) {
         leaf_depth = depth;
       } else if (*leaf_depth != depth) {
@@ -564,7 +629,7 @@ Status BTreeIndex::VerifyInvariants() const {
       return Status::Ok();
     }
 
-    if (p.Type() == PageType::kBTreeInternal) {
+    if (ptype == PageType::kBTreeInternal) {
       const auto int_res = ReadInternal(pid);
       if (!int_res.ok()) return Status(int_res.error());
       const auto& node = int_res.value();
@@ -606,7 +671,6 @@ Status BTreeIndex::VerifyInvariants() const {
     return s;
   }
 
-  // Verify leaf chain matches all_keys in order.
   std::vector<std::int64_t> chain_keys;
   PageId cur = first_leaf;
   while (cur.IsValid()) {

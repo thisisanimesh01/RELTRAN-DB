@@ -106,4 +106,19 @@ TEST(SlottedPageTest, RejectsAtomicUpdateFailureWhenOutOfSpace) {
   EXPECT_EQ(FromBytes(sp.Get(s0.value()).value()), std::string(200, 'A'));
 }
 
+TEST(SlottedPageTest, SupportsMax64KiBPageSizeWithoutOffsetOverflow) {
+  Page page(kMaxPageSize);
+  page.Reset(PageId(1), PageType::kHeap);
+  SlottedPage sp = SlottedPage::Initialize(page, PageType::kHeap);
+
+  const std::string big(32000, 'M');
+  const auto s0 = sp.Insert(ToBytes(big));
+  const auto s1 = sp.Insert(ToBytes(big));
+  ASSERT_TRUE(s0.ok() && s1.ok());
+  EXPECT_EQ(FromBytes(sp.Get(s0.value()).value()), big);
+  EXPECT_EQ(FromBytes(sp.Get(s1.value()).value()), big);
+  ASSERT_TRUE(page.FinalizeHeader().ok());
+  ASSERT_TRUE(page.ValidateAndLoadHeader(PageId(1)).ok());
+}
+
 }  // namespace

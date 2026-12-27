@@ -17,7 +17,10 @@ namespace reltran {
 
 class BufferPoolManager;
 
-/// RAII handle to a pinned page in BufferPoolManager. Automatically unpins on destruction.
+/// RAII handle to a pinned page in BufferPoolManager.
+/// Keeps the underlying frame pinned in memory until Drop() or destruction.
+/// Note: BufferPoolManager's internal mutex protects pool metadata (pin counts,
+/// page table, eviction), NOT concurrent payload reads/writes on the same PageId.
 class PageGuard {
  public:
   PageGuard() noexcept = default;
@@ -53,6 +56,7 @@ class PageGuard {
 class BufferPoolManager {
  public:
   BufferPoolManager(PageManager& pm, std::size_t pool_size, std::size_t lru_k = 2);
+  ~BufferPoolManager();
 
   BufferPoolManager(const BufferPoolManager&) = delete;
   BufferPoolManager& operator=(const BufferPoolManager&) = delete;
@@ -65,6 +69,9 @@ class BufferPoolManager {
   Status FlushAllPages();
   Status DeletePage(PageId page_id);
 
+  [[nodiscard]] PageManager& PageMgr() noexcept { return *pm_; }
+  [[nodiscard]] const PageManager& PageMgr() const noexcept { return *pm_; }
+  [[nodiscard]] std::uint32_t PageSize() const noexcept { return pm_->PageSize(); }
   [[nodiscard]] std::size_t PoolSize() const noexcept { return frames_.size(); }
   [[nodiscard]] std::size_t FreeFrameCount() const noexcept;
 
