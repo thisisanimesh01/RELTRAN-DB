@@ -58,6 +58,7 @@ add_library(reltran_core STATIC
   src/catalog.cpp
   src/checksum.cpp
   src/config.cpp
+  src/database.cpp
   src/disk_manager.cpp
   src/error.cpp
   src/file_io.cpp
@@ -132,6 +133,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/serialization_io_test.cpp
     tests/slotted_page_test.cpp
     tests/sql_binder_test.cpp
+    tests/sql_ddl_dml_test.cpp
     tests/sql_parser_test.cpp
     tests/storage_integration_test.cpp
     tests/version_test.cpp

@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P3-M3)
+- `Database` SQL session/execution facade (`database.hpp`, `database.cpp`) supporting `CREATE/DROP TABLE`, `CREATE/DROP INDEX`, `PRIMARY KEY` & `UNIQUE` enforcement, multi-row `INSERT`, conditional `UPDATE`, and conditional `DELETE`.
+- DDL/DML persistence and constraint tests in `tests/sql_ddl_dml_test.cpp`.
+
 ### Added (P3-M2)
 - SQL three-valued logic (`TriBool`), numeric coercion, checked arithmetic, division-by-zero/NaN handling, and value comparison (`sql_types.hpp`, `sql_types.cpp`).
 - Semantic binder (`sql_binder.hpp`, `sql_binder.cpp`) resolving tables, aliases, wildcards, column types, aggregates, and `GROUP BY`/`ORDER BY` rules.
