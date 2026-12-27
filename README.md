@@ -4,6 +4,8 @@
 
 ## Implemented Features
 
+- **Physical Query Execution Operators (P3-M4)**:
+  - Volcano/iterator (`Init`/`Next`/`Close`) execution engine with `Values`, `SeqScan`, `IndexPointScan`, `IndexRangeScan`, `Filter`, `Projection`, `Offset`, `Limit`, and `Distinct`.
 - **DDL & DML Operations (P3-M3)**:
   - `Database` session facade executing `CREATE/DROP TABLE`, `CREATE/DROP INDEX`, `INSERT`, `UPDATE`, `DELETE` with `PRIMARY KEY`/`UNIQUE` index maintenance.
 - **Semantic Binding & Type Checking (P3-M2)**:
@@ -77,7 +79,7 @@ Run the CLI binary:
 ## Development Status
 
 - **Current Phase**: Phase 3 — SQL Processing and Query Execution
-- **Active Milestone**: P3-M3 (DDL and DML operations)
+- **Active Milestone**: P3-M4 (Physical query execution operators)
 
 ## Known Limitations
 

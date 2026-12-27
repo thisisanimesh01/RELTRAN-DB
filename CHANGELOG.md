@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P3-M4)
+- Volcano/iterator physical execution engine (`query_executor.hpp`, `query_executor.cpp`) with `Values`, `SeqScan`, `IndexPointScan`, `IndexRangeScan`, `Filter`, `Projection`, `Offset`, `Limit`, and `Distinct` operators.
+- End-to-end single-table `SELECT` execution in `Database::Execute`.
+- Operator and query tests in `tests/query_executor_test.cpp`.
+
 ### Added (P3-M3)
 - `Database` SQL session/execution facade (`database.hpp`, `database.cpp`) supporting `CREATE/DROP TABLE`, `CREATE/DROP INDEX`, `PRIMARY KEY` & `UNIQUE` enforcement, multi-row `INSERT`, conditional `UPDATE`, and conditional `DELETE`.
 - DDL/DML persistence and constraint tests in `tests/sql_ddl_dml_test.cpp`.
