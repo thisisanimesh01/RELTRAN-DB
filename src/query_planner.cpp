@@ -944,8 +944,8 @@ Result<QueryPlan> BuildQueryPlan(const BoundSelect& select, StorageEngine& engin
       std::vector<BoundOrderBy> post_ob;
       for (const auto& ob : order_by) {
         std::optional<std::size_t> matched_col;
-        for (std::size_t i = 0; i < select.projections.size(); ++i) {
-          const auto& pe = *select.projections[i].expr;
+        for (std::size_t i = 0; i < root.projections.size(); ++i) {
+          const auto& pe = *root.projections[i].expr;
           if (ob.expr->node.index() == pe.node.index()) {
             if (const auto* oc = std::get_if<BoundColumnRef>(&ob.expr->node)) {
               if (oc->column_index == std::get<BoundColumnRef>(pe.node).column_index) {
@@ -967,8 +967,8 @@ Result<QueryPlan> BuildQueryPlan(const BoundSelect& select, StorageEngine& engin
               "ORDER BY in aggregate query must reference a projected column or alias");
         }
         auto ref = std::make_unique<BoundExpr>();
-        ref->result_type = select.projections[*matched_col].expr->result_type;
-        ref->node = BoundColumnRef{"", select.projections[*matched_col].output_name, *matched_col,
+        ref->result_type = root.projections[*matched_col].expr->result_type;
+        ref->node = BoundColumnRef{"", root.projections[*matched_col].output_name, *matched_col,
                                    ref->result_type};
         post_ob.push_back(BoundOrderBy{std::move(ref), ob.desc});
       }

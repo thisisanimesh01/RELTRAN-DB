@@ -138,6 +138,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/slotted_page_test.cpp
     tests/sql_binder_test.cpp
     tests/sql_ddl_dml_test.cpp
+    tests/sql_differential_test.cpp
     tests/sql_joins_agg_test.cpp
     tests/sql_optimizer_test.cpp
     tests/sql_parser_test.cpp

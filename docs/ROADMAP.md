@@ -24,7 +24,7 @@ Seven phases, 47 milestones.
 - [x] **P3-M4**: Physical execution operators
 - [x] **P3-M5**: Aggregation, sorting and joins
 - [x] **P3-M6**: Query planning and optimization
-- [ ] **P3-M7**: Explain plans and differential SQL tests *(in progress)*
+- [x] **P3-M7**: Explain plans and differential SQL tests
 
 ## Phase 4: Transactions and Concurrency Control
 - [ ] **P4-M1**: Transaction lifecycle

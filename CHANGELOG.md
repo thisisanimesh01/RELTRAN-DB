@@ -4,6 +4,13 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P3-M7)
+- `EXPLAIN` and `EXPLAIN ANALYZE` execution for `SELECT` statements in `Database::ExecuteBound` (`src/database.cpp`) with operator names, estimated cardinality/cost, actual row counts, and operator/total execution timings.
+- Local interactive and batch SQL CLI (`src/main.cpp`) supporting `-c`/`--command`, `-f`/`--file`, `.help`, `.tables`, `.flush`, `.version`, `.exit`/`.quit`, formatted table output, and `NULL` display.
+- SQLite differential test suite and reproducible `departments`/`employees` demo in `tests/sql_differential_test.cpp`.
+- End-to-end SQL point-lookup and `HashJoin`+`GROUP BY` benchmarks in `benchmarks/storage_bench.cpp` and `docs/BENCHMARKS.md`.
+- Added `docs/SQL_REFERENCE.md` and `docs/QUERY_ENGINE.md`.
+
 ### Added (P3-M6)
 - Logical and physical query planner (`query_planner.hpp`, `query_planner.cpp`) with table cardinality estimation and cost modeling.
 - Optimization passes: constant folding, scan elimination for provably false `WHERE` predicates, predicate pushdown (respecting `LEFT JOIN` semantics), `IndexPointScan`/`IndexRangeScan` selection, `HashJoin` selection for equality joins, and cardinality-based inner-join ordering.
