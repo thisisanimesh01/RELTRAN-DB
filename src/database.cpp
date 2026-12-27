@@ -2,6 +2,7 @@
 
 #include "reltran/query_executor.hpp"
 #include "reltran/query_operators_ext.hpp"
+#include "reltran/query_planner.hpp"
 #include "reltran/sql_parser.hpp"
 
 #include <unordered_set>
@@ -244,100 +245,14 @@ Result<ExecutionResult> Database::ExecuteBound(const BoundStatement& stmt) {
   }
 
   if (const auto* sel = std::get_if<BoundSelect>(&stmt.node)) {
+    auto plan_res = BuildQueryPlan(*sel, *engine_, true);
+    if (!plan_res.ok()) return plan_res.error();
+
     ExecutionContext ctx{*engine_, QueryLimits{}, false};
-    OperatorPtr root;
-    if (sel->tables.empty()) {
-      root = std::make_unique<ValuesExecutor>(ctx, std::vector<std::vector<Value>>{{}});
-    } else {
-      root = std::make_unique<SeqScanExecutor>(ctx, sel->tables[0].table);
-      for (const auto& j : sel->joins) {
-        auto right_scan = std::make_unique<SeqScanExecutor>(ctx, j.right.table);
-        BoundExprPtr on_cond = j.on_condition ? CloneBoundExpr(*j.on_condition) : nullptr;
-        root = std::make_unique<NestedLoopJoinExecutor>(
-            ctx, std::move(root), std::move(right_scan), j.type,
-            j.right.table.schema.ColumnCount(), std::move(on_cond));
-      }
-    }
+    auto op_res = BuildPhysicalOperators(plan_res.value().physical_root, ctx);
+    if (!op_res.ok()) return op_res.error();
 
-    if (sel->where != nullptr) {
-      root = std::make_unique<FilterExecutor>(ctx, std::move(root), CloneBoundExpr(*sel->where));
-    }
-
-    std::vector<std::string> col_names;
-    std::vector<BoundProjection> projs;
-    col_names.reserve(sel->projections.size());
-    projs.reserve(sel->projections.size());
-    for (const auto& p : sel->projections) {
-      col_names.push_back(p.output_name);
-      projs.push_back(BoundProjection{p.output_name, CloneBoundExpr(*p.expr)});
-    }
-
-    if (sel->has_aggregates) {
-      std::vector<BoundExprPtr> gb;
-      gb.reserve(sel->group_by.size());
-      for (const auto& g : sel->group_by) {
-        gb.push_back(CloneBoundExpr(*g));
-      }
-      BoundExprPtr having = sel->having ? CloneBoundExpr(*sel->having) : nullptr;
-      root = std::make_unique<HashAggregateExecutor>(ctx, std::move(root), std::move(gb),
-                                                     std::move(having), std::move(projs));
-
-      if (!sel->order_by.empty()) {
-        std::vector<BoundOrderBy> post_ob;
-        for (const auto& ob : sel->order_by) {
-          std::optional<std::size_t> matched_col;
-          for (std::size_t i = 0; i < sel->projections.size(); ++i) {
-            const auto& pe = *sel->projections[i].expr;
-            if (ob.expr->node.index() == pe.node.index()) {
-              if (const auto* oc = std::get_if<BoundColumnRef>(&ob.expr->node)) {
-                if (oc->column_index == std::get<BoundColumnRef>(pe.node).column_index) {
-                  matched_col = i;
-                  break;
-                }
-              } else if (const auto* oa = std::get_if<BoundAggregate>(&ob.expr->node)) {
-                const auto& pa = std::get<BoundAggregate>(pe.node);
-                if (oa->kind == pa.kind) {
-                  matched_col = i;
-                  break;
-                }
-              }
-            }
-          }
-          if (!matched_col.has_value()) {
-            return Result<ExecutionResult>::Err(
-                ErrorCode::kInvalidArgument,
-                "ORDER BY in aggregate query must reference a projected column or alias");
-          }
-          auto ref = std::make_unique<BoundExpr>();
-          ref->result_type = sel->projections[*matched_col].expr->result_type;
-          ref->node = BoundColumnRef{"", sel->projections[*matched_col].output_name, *matched_col,
-                                     ref->result_type};
-          post_ob.push_back(BoundOrderBy{std::move(ref), ob.desc});
-        }
-        root = std::make_unique<SortExecutor>(ctx, std::move(root), std::move(post_ob));
-      }
-    } else {
-      if (!sel->order_by.empty()) {
-        std::vector<BoundOrderBy> obs;
-        obs.reserve(sel->order_by.size());
-        for (const auto& ob : sel->order_by) {
-          obs.push_back(BoundOrderBy{CloneBoundExpr(*ob.expr), ob.desc});
-        }
-        root = std::make_unique<SortExecutor>(ctx, std::move(root), std::move(obs));
-      }
-      root = std::make_unique<ProjectionExecutor>(ctx, std::move(root), std::move(projs));
-    }
-
-    if (sel->distinct) {
-      root = std::make_unique<DistinctExecutor>(ctx, std::move(root));
-    }
-    if (sel->offset.has_value()) {
-      root = std::make_unique<OffsetExecutor>(ctx, std::move(root), *sel->offset);
-    }
-    if (sel->limit.has_value()) {
-      root = std::make_unique<LimitExecutor>(ctx, std::move(root), *sel->limit);
-    }
-
+    OperatorPtr root = std::move(op_res.value());
     if (const Status s = root->Init(); !s.ok()) {
       root->Close();
       return s.error();
@@ -355,7 +270,8 @@ Result<ExecutionResult> Database::ExecuteBound(const BoundStatement& stmt) {
       rows.push_back(std::move(next_res.value()->values));
     }
     root->Close();
-    return ExecutionResult{std::move(col_names), std::move(rows), 0, {}, {}};
+    return ExecutionResult{
+        std::move(plan_res.value().output_column_names), std::move(rows), 0, {}, {}};
   }
 
   return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument,

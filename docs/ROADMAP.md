@@ -22,9 +22,9 @@ Seven phases, 47 milestones.
 - [x] **P3-M2**: Semantic binding and type checking
 - [x] **P3-M3**: DDL and DML operations
 - [x] **P3-M4**: Physical execution operators
-- [ ] **P3-M5**: Aggregation, sorting and joins *(in progress)*
-- [ ] **P3-M6**: Query planning and optimization
-- [ ] **P3-M7**: Explain plans and differential SQL tests
+- [x] **P3-M5**: Aggregation, sorting and joins
+- [x] **P3-M6**: Query planning and optimization
+- [ ] **P3-M7**: Explain plans and differential SQL tests *(in progress)*
 
 ## Phase 4: Transactions and Concurrency Control
 - [ ] **P4-M1**: Transaction lifecycle

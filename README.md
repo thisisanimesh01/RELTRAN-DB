@@ -4,6 +4,8 @@
 
 ## Implemented Features
 
+- **Query Planning & Optimization (P3-M6)**:
+  - Logical/physical planner with table cardinality estimation, cost estimation, constant folding, scan elimination, outer-join-safe predicate pushdown, `IndexPointScan`/`IndexRangeScan` selection, `HashJoin` selection, and inner-join ordering.
 - **Aggregation, Sorting & Joins (P3-M5)**:
   - `SortExecutor` (multi-column `ASC`/`DESC`, deterministic `NULL` ordering).
   - `HashAggregateExecutor` (`GROUP BY`, `HAVING`, `COUNT(*)`, `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`).
