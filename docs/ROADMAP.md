@@ -28,8 +28,8 @@ Seven phases, 47 milestones.
 
 ## Phase 4: Transactions and Concurrency Control
 - [x] **P4-M1**: Transaction lifecycle
-- [ ] **P4-M2**: MVCC and version chains *(in progress)*
-- [ ] **P4-M3**: Snapshot isolation
+- [x] **P4-M2**: MVCC and version chains
+- [ ] **P4-M3**: Snapshot isolation *(in progress)*
 - [ ] **P4-M4**: Lock management and write conflicts
 - [ ] **P4-M5**: Deadlock detection and rollback
 - [ ] **P4-M6**: Concurrent readers and writers
