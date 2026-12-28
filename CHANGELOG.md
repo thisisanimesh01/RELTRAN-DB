@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P4-M5)
+- Fail-closed database guard (`failed_closed_`) on unrecoverable storage/I/O errors during commit publication (`database.hpp`, `database.cpp`).
+- Deterministic 2-transaction SQL deadlock, 3-transaction wait-for cycle, victim cleanup, and multi-statement rollback consistency tests in `tests/deadlock_rollback_test.cpp`.
+
 ### Added (P4-M4)
 - `LockManager` (`lock_manager.hpp`, `lock_manager.cpp`) supporting shared/exclusive locks on logical `RowId`s and unique index keys, lock upgrades, bounded waiting, cancellation, and wait-for graph tracking.
 - Integrated row/index-key locking and first-committer-wins write-write conflict detection into `Database::ExecuteStatementInTxn`.

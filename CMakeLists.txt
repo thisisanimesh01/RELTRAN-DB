@@ -133,6 +133,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/btree_index_test.cpp
     tests/buffer_pool_test.cpp
     tests/core_types_test.cpp
+    tests/deadlock_rollback_test.cpp
     tests/disk_manager_test.cpp
     tests/heap_catalog_test.cpp
     tests/lock_manager_test.cpp

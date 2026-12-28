@@ -84,6 +84,9 @@ class Database {
   [[nodiscard]] bool IsClosed() const noexcept {
     return closed_.load(std::memory_order_acquire);
   }
+  [[nodiscard]] bool IsFailedClosed() const noexcept {
+    return failed_closed_.load(std::memory_order_acquire);
+  }
   [[nodiscard]] StorageEngine& Engine() noexcept { return *engine_; }
   [[nodiscard]] const StorageEngine& Engine() const noexcept { return *engine_; }
   [[nodiscard]] TransactionManager& TxnManager() noexcept { return *txn_mgr_; }
@@ -114,6 +117,7 @@ class Database {
   std::unique_ptr<Session> default_session_;
   mutable std::shared_mutex ddl_mutex_;
   std::atomic<bool> closed_{false};
+  std::atomic<bool> failed_closed_{false};
 };
 
 }  // namespace reltran::sql
