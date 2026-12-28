@@ -9,6 +9,7 @@
 #include "reltran/page_manager.hpp"
 #include "reltran/schema.hpp"
 #include "reltran/types.hpp"
+#include "reltran/wal.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -69,6 +70,8 @@ class StorageEngine {
   [[nodiscard]] const Catalog& GetCatalog() const noexcept { return *catalog_; }
   [[nodiscard]] BufferPoolManager& BufferPool() noexcept { return *bpm_; }
   [[nodiscard]] PageManager& PageMgr() noexcept { return *pm_; }
+  [[nodiscard]] WalManager* Wal() noexcept { return wal_.get(); }
+  [[nodiscard]] const WalManager* Wal() const noexcept { return wal_.get(); }
 
   Status Flush();
   Status Close();
@@ -76,12 +79,17 @@ class StorageEngine {
  private:
   StorageEngine(std::unique_ptr<PageManager> pm,
                 std::unique_ptr<BufferPoolManager> bpm,
-                std::unique_ptr<Catalog> catalog)
-      : pm_(std::move(pm)), bpm_(std::move(bpm)), catalog_(std::move(catalog)) {}
+                std::unique_ptr<Catalog> catalog,
+                std::unique_ptr<WalManager> wal)
+      : pm_(std::move(pm)),
+        bpm_(std::move(bpm)),
+        catalog_(std::move(catalog)),
+        wal_(std::move(wal)) {}
 
   std::unique_ptr<PageManager> pm_;
   std::unique_ptr<BufferPoolManager> bpm_;
   std::unique_ptr<Catalog> catalog_;
+  std::unique_ptr<WalManager> wal_;
 };
 
 }  // namespace reltran

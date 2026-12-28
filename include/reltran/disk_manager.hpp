@@ -52,17 +52,32 @@ class DiskManager {
 
   [[nodiscard]] std::uint32_t PageSize() const noexcept { return page_size_; }
   [[nodiscard]] std::uint32_t NumPages() const noexcept { return num_pages_; }
+  [[nodiscard]] std::uint64_t DbIdentity() const noexcept { return db_identity_; }
+  [[nodiscard]] const std::filesystem::path& DbPath() const noexcept { return db_path_; }
   [[nodiscard]] bool IsOpen() const noexcept { return file_.IsOpen(); }
 
+  Status EnsurePageCount(std::uint32_t min_num_pages);
+  Status TruncatePages(std::uint32_t target_num_pages);
+
  private:
-  DiskManager(FileHandle file, std::uint32_t page_size, std::uint32_t num_pages) noexcept
-      : file_(std::move(file)), page_size_(page_size), num_pages_(num_pages) {}
+  DiskManager(std::filesystem::path db_path,
+              FileHandle file,
+              std::uint32_t page_size,
+              std::uint32_t num_pages,
+              std::uint64_t db_identity) noexcept
+      : db_path_(std::move(db_path)),
+        file_(std::move(file)),
+        page_size_(page_size),
+        num_pages_(num_pages),
+        db_identity_(db_identity) {}
 
-  Status WriteFileHeader();
+  Status WriteFileHeader(bool full_page_zero = false);
 
+  std::filesystem::path db_path_;
   FileHandle file_;
   std::uint32_t page_size_{kDefaultPageSize};
   std::uint32_t num_pages_{0};
+  std::uint64_t db_identity_{0};
 };
 
 }  // namespace reltran

@@ -17,13 +17,21 @@ Result<std::unique_ptr<StorageEngine>> StorageEngine::Create(
   if (!pm_res.ok()) return pm_res.error();
 
   auto pm = std::make_unique<PageManager>(std::move(pm_res.value()));
+  std::filesystem::path wal_path = db_path;
+  wal_path += ".wal";
+  auto wal_res = WalManager::Create(wal_path, pm->Disk().DbIdentity(), true);
+  if (!wal_res.ok()) return wal_res.error();
+  auto wal = std::move(wal_res.value());
   auto bpm = std::make_unique<BufferPoolManager>(*pm, buffer_pool_pages, 2);
+  pm->SetWalManager(wal.get());
+  bpm->SetWalManager(wal.get());
+
   auto cat_res = Catalog::Initialize(*bpm);
   if (!cat_res.ok()) return cat_res.error();
   auto cat = std::make_unique<Catalog>(std::move(cat_res.value()));
 
   return std::unique_ptr<StorageEngine>(
-      new StorageEngine(std::move(pm), std::move(bpm), std::move(cat)));
+      new StorageEngine(std::move(pm), std::move(bpm), std::move(cat), std::move(wal)));
 }
 
 Result<std::unique_ptr<StorageEngine>> StorageEngine::Open(
@@ -35,18 +43,31 @@ Result<std::unique_ptr<StorageEngine>> StorageEngine::Open(
   if (!pm_res.ok()) return pm_res.error();
 
   auto pm = std::make_unique<PageManager>(std::move(pm_res.value()));
+  std::filesystem::path wal_path = db_path;
+  wal_path += ".wal";
+  auto wal_res = std::filesystem::exists(wal_path)
+                     ? WalManager::Open(wal_path, pm->Disk().DbIdentity())
+                     : WalManager::Create(wal_path, pm->Disk().DbIdentity(), true);
+  if (!wal_res.ok()) return wal_res.error();
+  auto wal = std::move(wal_res.value());
   auto bpm = std::make_unique<BufferPoolManager>(*pm, buffer_pool_pages, 2);
+  pm->SetWalManager(wal.get());
+  bpm->SetWalManager(wal.get());
+
   auto cat_res = Catalog::Initialize(*bpm);
   if (!cat_res.ok()) return cat_res.error();
   auto cat = std::make_unique<Catalog>(std::move(cat_res.value()));
 
   return std::unique_ptr<StorageEngine>(
-      new StorageEngine(std::move(pm), std::move(bpm), std::move(cat)));
+      new StorageEngine(std::move(pm), std::move(bpm), std::move(cat), std::move(wal)));
 }
 
 StorageEngine::~StorageEngine() {
   if (bpm_ != nullptr && pm_ != nullptr && pm_->Disk().IsOpen()) {
     (void)bpm_->FlushAllPages();
+  }
+  if (wal_ != nullptr) {
+    (void)wal_->Close();
   }
 }
 
@@ -343,7 +364,11 @@ Status StorageEngine::Flush() { return bpm_->FlushAllPages(); }
 
 Status StorageEngine::Close() {
   if (const Status s = bpm_->FlushAllPages(); !s.ok()) return s;
-  return pm_->Close();
+  if (const Status s = pm_->Close(); !s.ok()) return s;
+  if (wal_ != nullptr) {
+    if (const Status ws = wal_->Close(); !ws.ok()) return ws;
+  }
+  return Status::Ok();
 }
 
 }  // namespace reltran

@@ -70,6 +70,11 @@ Result<FrameId> BufferPoolManager::AcquireVictimFrame() {
   Frame& frame = frames_[fid];
   if (frame.page_id.IsValid()) {
     if (frame.is_dirty) {
+      if (wal_ != nullptr && frame.page.PageLsn().value() > 0) {
+        if (const Status ws = wal_->FlushTo(frame.page.PageLsn()); !ws.ok()) {
+          return ws.error();
+        }
+      }
       std::lock_guard<std::mutex> io_lock(disk_io_mutex_);
       if (const Status s = pm_->Disk().WritePage(frame.page); !s.ok()) {
         return s.error();
@@ -78,6 +83,7 @@ Result<FrameId> BufferPoolManager::AcquireVictimFrame() {
     }
     page_table_.erase(frame.page_id);
     frame.page_id = PageId::Invalid();
+    frame.has_before_image = false;
   }
   return fid;
 }
@@ -94,6 +100,10 @@ Result<std::pair<PageGuard, std::shared_mutex*>> BufferPoolManager::FetchPageInt
     const FrameId fid = it->second;
     Frame& frame = frames_[fid];
     ++frame.pin_count;
+    if (wal_ != nullptr && wal_->HasActiveWalTxn() && !frame.has_before_image) {
+      frame.before_image.assign(frame.page.RawData().begin(), frame.page.RawData().end());
+      frame.has_before_image = true;
+    }
     replacer_.RecordAccess(fid);
     replacer_.SetEvictable(fid, false);
     return std::make_pair(PageGuard(this, &frame.page, page_id), frame_latches_[fid].get());
@@ -115,6 +125,12 @@ Result<std::pair<PageGuard, std::shared_mutex*>> BufferPoolManager::FetchPageInt
   frame.page_id = page_id;
   frame.pin_count = 1;
   frame.is_dirty = false;
+  if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+    frame.before_image.assign(frame.page.RawData().begin(), frame.page.RawData().end());
+    frame.has_before_image = true;
+  } else {
+    frame.has_before_image = false;
+  }
   page_table_[page_id] = fid;
   replacer_.RecordAccess(fid);
   replacer_.SetEvictable(fid, false);
@@ -140,6 +156,7 @@ Result<std::pair<PageGuard, std::shared_mutex*>> BufferPoolManager::NewPageInter
   frame.page_id = new_pid;
   frame.pin_count = 1;
   frame.is_dirty = true;
+  frame.has_before_image = false;
   page_table_[new_pid] = fid;
   replacer_.RecordAccess(fid);
   replacer_.SetEvictable(fid, false);
@@ -192,6 +209,25 @@ Status BufferPoolManager::UnpinPage(PageId page_id, bool is_dirty) {
   }
   if (is_dirty) {
     frame.is_dirty = true;
+    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+      const TxnId wtxn = wal_->ActiveWalTxnId();
+      if (frame.has_before_image) {
+        if (const Status us = wal_->LogPageUndoIfNeeded(wtxn, page_id, frame.before_image);
+            !us.ok()) {
+          --frame.pin_count;
+          if (frame.pin_count == 0) replacer_.SetEvictable(it->second, true);
+          return us;
+        }
+      }
+      auto rlsn = wal_->LogPageRedo(wtxn, page_id, frame.page.RawData());
+      if (!rlsn.ok()) {
+        --frame.pin_count;
+        if (frame.pin_count == 0) replacer_.SetEvictable(it->second, true);
+        return Status(rlsn.error());
+      }
+      frame.page.SetLsn(rlsn.value());
+      frame.has_before_image = false;
+    }
   }
   --frame.pin_count;
   if (frame.pin_count == 0) {
@@ -223,6 +259,25 @@ Status BufferPoolManager::FlushPage(PageId page_id) {
   {
     std::shared_lock<std::shared_mutex> page_lock(*latch);
     copy = frames_[fid].page;
+  }
+
+  if (wal_ != nullptr && copy.PageLsn().value() > 0) {
+    if (const Status ws = wal_->FlushTo(copy.PageLsn()); !ws.ok()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      Frame& frame = frames_[fid];
+      --frame.pin_count;
+      if (frame.pin_count == 0) replacer_.SetEvictable(fid, true);
+      return ws;
+    }
+  }
+  if (wal_ != nullptr) {
+    if (const Status fs = wal_->CheckFault(WalManager::FaultPoint::kDuringDataWrite); !fs.ok()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      Frame& frame = frames_[fid];
+      --frame.pin_count;
+      if (frame.pin_count == 0) replacer_.SetEvictable(fid, true);
+      return fs;
+    }
   }
 
   Status write_status = Status::Ok();

@@ -402,4 +402,132 @@ Status WalManager::Close() {
   return writer_.Close();
 }
 
+Status WalManager::BeginWalTxn(TxnId txn_id) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  if (fault_hook_) {
+    if (const Status fs = fault_hook_(FaultPoint::kBeforeWalAppend); !fs.ok()) return fs;
+  }
+  undo_logged_pages_.clear();
+  active_txn_id_.store(txn_id.value(), std::memory_order_release);
+  active_prev_lsn_ = Lsn(0);
+
+  WalRecord rec{Lsn(0), Lsn(0), txn_id, WalRecordType::kBegin, 0, PageId::Invalid(), {}};
+  const std::uint64_t raw_lsn = next_lsn_.fetch_add(1, std::memory_order_acq_rel);
+  rec.lsn = Lsn(raw_lsn);
+  if (const Status s = writer_.Append(rec); !s.ok()) {
+    active_txn_id_.store(0ULL, std::memory_order_release);
+    return s;
+  }
+  flushed_lsn_.store(raw_lsn, std::memory_order_release);
+  active_prev_lsn_ = rec.lsn;
+  return Status::Ok();
+}
+
+Status WalManager::LogPageUndoIfNeeded(TxnId txn_id,
+                                       PageId page_id,
+                                       std::span<const std::byte> before_raw) {
+  if (!page_id.IsValid()) return Status::Ok();
+  std::lock_guard<std::mutex> lk(mutex_);
+  if (!undo_logged_pages_.insert(page_id.value()).second) {
+    return Status::Ok();
+  }
+  WalRecord rec;
+  rec.prev_lsn = active_prev_lsn_;
+  rec.txn_id = txn_id;
+  rec.type = WalRecordType::kPageUndo;
+  rec.page_id = page_id;
+  rec.payload.assign(before_raw.begin(), before_raw.end());
+
+  const std::uint64_t raw_lsn = next_lsn_.fetch_add(1, std::memory_order_acq_rel);
+  rec.lsn = Lsn(raw_lsn);
+  if (const Status s = writer_.Append(rec); !s.ok()) return s;
+  flushed_lsn_.store(raw_lsn, std::memory_order_release);
+  active_prev_lsn_ = rec.lsn;
+  return Status::Ok();
+}
+
+Result<Lsn> WalManager::LogPageRedo(TxnId txn_id,
+                                    PageId page_id,
+                                    std::span<const std::byte> after_raw) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  WalRecord rec;
+  rec.prev_lsn = active_prev_lsn_;
+  rec.txn_id = txn_id;
+  rec.type = WalRecordType::kPageRedo;
+  rec.page_id = page_id;
+  rec.payload.assign(after_raw.begin(), after_raw.end());
+
+  const std::uint64_t raw_lsn = next_lsn_.fetch_add(1, std::memory_order_acq_rel);
+  rec.lsn = Lsn(raw_lsn);
+  if (const Status s = writer_.Append(rec); !s.ok()) return s.error();
+  flushed_lsn_.store(raw_lsn, std::memory_order_release);
+  active_prev_lsn_ = rec.lsn;
+  return rec.lsn;
+}
+
+Result<Lsn> WalManager::LogFileAlloc(TxnId txn_id,
+                                     std::uint32_t old_num_pages,
+                                     std::uint32_t new_num_pages) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  std::vector<std::byte> payload(8U);
+  SpanWriter w(payload);
+  (void)w.WriteU32(old_num_pages);
+  (void)w.WriteU32(new_num_pages);
+
+  WalRecord rec;
+  rec.prev_lsn = active_prev_lsn_;
+  rec.txn_id = txn_id;
+  rec.type = WalRecordType::kFileAlloc;
+  rec.page_id = PageId::Invalid();
+  rec.payload = std::move(payload);
+
+  const std::uint64_t raw_lsn = next_lsn_.fetch_add(1, std::memory_order_acq_rel);
+  rec.lsn = Lsn(raw_lsn);
+  if (const Status s = writer_.Append(rec); !s.ok()) return s.error();
+  flushed_lsn_.store(raw_lsn, std::memory_order_release);
+  active_prev_lsn_ = rec.lsn;
+  return rec.lsn;
+}
+
+Status WalManager::CommitWalTxn(TxnId txn_id) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  if (fault_hook_) {
+    if (const Status fs = fault_hook_(FaultPoint::kBeforeCommitAppend); !fs.ok()) return fs;
+  }
+  WalRecord rec{Lsn(0), active_prev_lsn_, txn_id, WalRecordType::kCommit, 0, PageId::Invalid(), {}};
+  const std::uint64_t raw_lsn = next_lsn_.fetch_add(1, std::memory_order_acq_rel);
+  rec.lsn = Lsn(raw_lsn);
+  if (const Status s = writer_.Append(rec); !s.ok()) return s;
+  flushed_lsn_.store(raw_lsn, std::memory_order_release);
+  active_prev_lsn_ = rec.lsn;
+
+  if (fault_hook_) {
+    if (const Status fs = fault_hook_(FaultPoint::kAfterCommitAppendBeforeSync); !fs.ok()) return fs;
+    if (const Status fs = fault_hook_(FaultPoint::kDuringWalSync); !fs.ok()) return fs;
+  }
+  if (const Status ss = writer_.Sync(); !ss.ok()) return ss;
+  durable_lsn_.store(raw_lsn, std::memory_order_release);
+  active_txn_id_.store(0ULL, std::memory_order_release);
+  undo_logged_pages_.clear();
+
+  if (fault_hook_) {
+    if (const Status fs = fault_hook_(FaultPoint::kAfterWalSyncBeforeData); !fs.ok()) return fs;
+  }
+  return Status::Ok();
+}
+
+Status WalManager::AbortWalTxn(TxnId txn_id) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  WalRecord rec{Lsn(0), active_prev_lsn_, txn_id, WalRecordType::kAbort, 0, PageId::Invalid(), {}};
+  const std::uint64_t raw_lsn = next_lsn_.fetch_add(1, std::memory_order_acq_rel);
+  rec.lsn = Lsn(raw_lsn);
+  if (const Status s = writer_.Append(rec); !s.ok()) return s;
+  flushed_lsn_.store(raw_lsn, std::memory_order_release);
+  if (const Status ss = writer_.Sync(); !ss.ok()) return ss;
+  durable_lsn_.store(raw_lsn, std::memory_order_release);
+  active_txn_id_.store(0ULL, std::memory_order_release);
+  undo_logged_pages_.clear();
+  return Status::Ok();
+}
+
 }  // namespace reltran

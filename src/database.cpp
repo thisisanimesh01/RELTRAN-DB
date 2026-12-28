@@ -37,6 +37,7 @@ struct DatabaseImpl {
   mutable std::shared_mutex index_read_mutex;
   std::atomic<bool> closed{false};
   std::atomic<bool> failed_closed{false};
+  std::atomic<std::uint64_t> ddl_wal_seq{1};
 };
 }  // namespace detail
 
@@ -154,17 +155,49 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt,
     if (db.closed.load(std::memory_order_acquire)) {
       return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument, "Database is closed");
     }
+    if (db.failed_closed.load(std::memory_order_acquire)) {
+      return Result<ExecutionResult>::Err(
+          ErrorCode::kIoError,
+          "Database is in fail-closed mode; reopen to recover");
+    }
     if (db.txn_mgr->ActiveTransactionCount() > 0) {
       return Result<ExecutionResult>::Err(
           ErrorCode::kResourceExhausted,
           "Cannot execute DDL while other transactions are active");
     }
-    return db.ExecuteStatementInTxn(stmt, nullptr);
+    WalManager* wal = db.engine->Wal();
+    const TxnId ddl_txn_id(0x8000000000000000ULL |
+                           db.ddl_wal_seq.fetch_add(1, std::memory_order_relaxed));
+    if (wal != nullptr) {
+      if (const Status bs = wal->BeginWalTxn(ddl_txn_id); !bs.ok()) {
+        return bs.error();
+      }
+    }
+    auto ddl_res = db.ExecuteStatementInTxn(stmt, nullptr);
+    if (!ddl_res.ok()) {
+      if (wal != nullptr && wal->HasActiveWalTxn()) {
+        (void)wal->AbortWalTxn(ddl_txn_id);
+      }
+      return ddl_res.error();
+    }
+    if (wal != nullptr) {
+      const auto clsn = wal->CommitWalTxn(ddl_txn_id);
+      if (!clsn.ok()) {
+        db.failed_closed.store(true, std::memory_order_release);
+        return clsn.error();
+      }
+    }
+    return ddl_res;
   }
 
   std::shared_lock<std::shared_mutex> ddl_lock(db.ddl_mutex);
   if (db.closed.load(std::memory_order_acquire)) {
     return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument, "Database is closed");
+  }
+  if (db.failed_closed.load(std::memory_order_acquire)) {
+    return Result<ExecutionResult>::Err(
+        ErrorCode::kIoError,
+        "Database is in fail-closed mode; reopen to recover");
   }
   if (active_txn_ != nullptr) {
     {
@@ -199,13 +232,38 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt,
 }
 
 Status detail::DatabaseImpl::CommitTransaction(const std::shared_ptr<TransactionContext>& txn) {
+  if (failed_closed.load(std::memory_order_acquire)) {
+    return Status::Err(ErrorCode::kIoError,
+                       "Database is in fail-closed mode; reopen to recover");
+  }
   std::unique_lock<std::shared_mutex> idx_lk(index_read_mutex);
-  const Status s = txn_mgr->CommitWithPublisher(txn, [&](Timestamp cts) {
-    return version_store->CommitTxn(txn->id, cts, *engine);
+  WalManager* wal = engine->Wal();
+  bool wal_committed = false;
+  const Status s = txn_mgr->CommitWithPublisher(txn, [&](Timestamp cts) -> Status {
+    if (wal != nullptr) {
+      if (const Status bs = wal->BeginWalTxn(txn->id); !bs.ok()) {
+        return bs;
+      }
+    }
+    const Status vs = version_store->CommitTxn(txn->id, cts, *engine);
+    if (!vs.ok()) {
+      if (wal != nullptr && wal->HasActiveWalTxn()) {
+        (void)wal->AbortWalTxn(txn->id);
+      }
+      return vs;
+    }
+    if (wal != nullptr) {
+      const auto clsn = wal->CommitWalTxn(txn->id);
+      if (!clsn.ok()) {
+        return Status(clsn.error());
+      }
+      wal_committed = true;
+    }
+    return Status::Ok();
   });
   if (!s.ok()) {
     const ErrorCode c = s.error().code();
-    if (c == ErrorCode::kIoError || c == ErrorCode::kCorruptedData ||
+    if (wal_committed || c == ErrorCode::kIoError || c == ErrorCode::kCorruptedData ||
         c == ErrorCode::kChecksumMismatch) {
       failed_closed.store(true, std::memory_order_release);
     }
