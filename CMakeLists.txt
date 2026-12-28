@@ -15,6 +15,7 @@ option(RELTRAN_BUILD_TESTS "Build RelTran-DB unit and integration tests" ON)
 option(RELTRAN_BUILD_BENCHMARKS "Build RelTran-DB microbenchmarks" ON)
 option(RELTRAN_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(RELTRAN_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
+option(RELTRAN_ENABLE_TSAN "Enable ThreadSanitizer" OFF)
 option(RELTRAN_ENABLE_COVERAGE "Enable GCC gcov coverage instrumentation" OFF)
 
 add_library(reltran_compile_options INTERFACE)
@@ -41,6 +42,11 @@ endif()
 if(RELTRAN_ENABLE_UBSAN)
   target_compile_options(reltran_compile_options INTERFACE -fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
   target_link_options(reltran_compile_options INTERFACE -fsanitize=undefined -fno-sanitize-recover=all)
+endif()
+
+if(RELTRAN_ENABLE_TSAN)
+  target_compile_options(reltran_compile_options INTERFACE -fsanitize=thread -fno-omit-frame-pointer)
+  target_link_options(reltran_compile_options INTERFACE -fsanitize=thread)
 endif()
 
 if(RELTRAN_ENABLE_COVERAGE)
@@ -160,6 +166,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/sql_parser_test.cpp
     tests/storage_integration_test.cpp
     tests/txn_lifecycle_test.cpp
+    tests/version_reclamation_test.cpp
     tests/version_test.cpp
   )
 

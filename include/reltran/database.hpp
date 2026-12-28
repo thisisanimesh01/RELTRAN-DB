@@ -31,6 +31,18 @@ struct ExecutionResult {
   std::string explain_text;
 };
 
+struct DatabaseStats {
+  std::size_t active_transactions{0};
+  std::uint64_t committed_transactions{0};
+  std::uint64_t aborted_transactions{0};
+  std::uint64_t write_conflicts{0};
+  std::uint64_t detected_deadlocks{0};
+  std::uint64_t lock_wait_counts{0};
+  std::size_t current_version_count{0};
+  std::uint64_t reclaimed_version_count{0};
+  Timestamp oldest_active_snapshot{kInvalidTimestamp};
+};
+
 /// Independent SQL session sharing a Database instance and TransactionManager.
 /// Preserves explicit transaction state across statements and aborts any active
 /// transaction on destruction.
@@ -99,6 +111,9 @@ class Database {
   Status CommitTransaction(const std::shared_ptr<TransactionContext>& txn);
   Status AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
                           std::string_view reason = {});
+
+  std::size_t ReclaimObsoleteVersions();
+  [[nodiscard]] DatabaseStats GetStats() const;
 
  private:
   friend class Session;

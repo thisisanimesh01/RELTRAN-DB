@@ -173,8 +173,32 @@ Status Database::CommitTransaction(const std::shared_ptr<TransactionContext>& tx
   }
   if (s.ok() && txn != nullptr) {
     lock_mgr_->ReleaseAll(txn->id);
+    if (txn->commit_ts % 64 == 0) {
+      (void)ReclaimObsoleteVersions();
+    }
   }
   return s;
+}
+
+std::size_t Database::ReclaimObsoleteVersions() {
+  return version_store_->ReclaimVersions(txn_mgr_->OldestActiveSnapshot());
+}
+
+DatabaseStats Database::GetStats() const {
+  const auto tstats = txn_mgr_->GetStats();
+  const auto lstats = lock_mgr_->GetStats();
+  const auto vstats = version_store_->GetStats();
+  DatabaseStats out;
+  out.active_transactions = tstats.active_txns;
+  out.committed_transactions = tstats.committed_txns;
+  out.aborted_transactions = tstats.aborted_txns;
+  out.write_conflicts = vstats.write_conflicts;
+  out.detected_deadlocks = lstats.deadlocks_detected;
+  out.lock_wait_counts = lstats.lock_waits;
+  out.current_version_count = vstats.current_versions;
+  out.reclaimed_version_count = vstats.reclaimed_versions;
+  out.oldest_active_snapshot = tstats.oldest_active_snapshot;
+  return out;
 }
 
 Status Database::AbortTransaction(const std::shared_ptr<TransactionContext>& txn,

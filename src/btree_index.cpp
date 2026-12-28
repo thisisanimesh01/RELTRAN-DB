@@ -61,7 +61,7 @@ Result<BTreeIndex> BTreeIndex::Open(BufferPoolManager& bpm, PageId root_page_id)
   if (!root_page_id.IsValid()) {
     return Result<BTreeIndex>::Err(ErrorCode::kInvalidArgument, "invalid B+ tree root_page_id");
   }
-  auto guard_res = bpm.FetchPage(root_page_id);
+  auto guard_res = bpm.FetchPageRead(root_page_id);
   if (!guard_res.ok()) return guard_res.error();
   const PageType ptype = guard_res.value().GetPage().Type();
   if (ptype != PageType::kBTreeLeaf && ptype != PageType::kBTreeInternal) {
@@ -71,9 +71,9 @@ Result<BTreeIndex> BTreeIndex::Open(BufferPoolManager& bpm, PageId root_page_id)
 }
 
 Result<BTreeIndex::LeafNode> BTreeIndex::ReadLeaf(PageId pid) const {
-  auto guard_res = bpm_->FetchPage(pid);
+  auto guard_res = bpm_->FetchPageRead(pid);
   if (!guard_res.ok()) return guard_res.error();
-  PageGuard guard = std::move(guard_res.value());
+  ReadPageGuard guard = std::move(guard_res.value());
   const Page& p = guard.GetPage();
 
   if (p.Type() != PageType::kBTreeLeaf) {
@@ -108,9 +108,9 @@ Result<BTreeIndex::LeafNode> BTreeIndex::ReadLeaf(PageId pid) const {
 }
 
 Status BTreeIndex::WriteLeaf(PageId pid, const LeafNode& node) {
-  auto guard_res = bpm_->FetchPage(pid);
+  auto guard_res = bpm_->FetchPageWrite(pid);
   if (!guard_res.ok()) return Status(guard_res.error());
-  PageGuard guard = std::move(guard_res.value());
+  WritePageGuard guard = std::move(guard_res.value());
 
   Page& p = guard.GetPage();
   p.Reset(pid, PageType::kBTreeLeaf);
@@ -128,9 +128,9 @@ Status BTreeIndex::WriteLeaf(PageId pid, const LeafNode& node) {
 }
 
 Result<BTreeIndex::InternalNode> BTreeIndex::ReadInternal(PageId pid) const {
-  auto guard_res = bpm_->FetchPage(pid);
+  auto guard_res = bpm_->FetchPageRead(pid);
   if (!guard_res.ok()) return guard_res.error();
-  PageGuard guard = std::move(guard_res.value());
+  ReadPageGuard guard = std::move(guard_res.value());
   const Page& p = guard.GetPage();
 
   if (p.Type() != PageType::kBTreeInternal) {
@@ -166,9 +166,9 @@ Result<BTreeIndex::InternalNode> BTreeIndex::ReadInternal(PageId pid) const {
 }
 
 Status BTreeIndex::WriteInternal(PageId pid, const InternalNode& node) {
-  auto guard_res = bpm_->FetchPage(pid);
+  auto guard_res = bpm_->FetchPageWrite(pid);
   if (!guard_res.ok()) return Status(guard_res.error());
-  PageGuard guard = std::move(guard_res.value());
+  WritePageGuard guard = std::move(guard_res.value());
 
   Page& p = guard.GetPage();
   p.Reset(pid, PageType::kBTreeInternal);
@@ -193,7 +193,7 @@ Result<PageId> BTreeIndex::FindLeafPath(std::int64_t key,
   while (true) {
     PageType ptype = PageType::kInvalid;
     {
-      auto guard_res = bpm_->FetchPage(cur);
+      auto guard_res = bpm_->FetchPageRead(cur);
       if (!guard_res.ok()) return guard_res.error();
       ptype = guard_res.value().GetPage().Type();
     }

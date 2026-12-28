@@ -94,9 +94,9 @@ Result<PageId> HeapTable::AppendNewHeapPage() {
   PageId new_pid = PageId::Invalid();
   std::uint16_t free_bytes = 0;
   {
-    auto guard_res = bpm_->NewPage(PageType::kHeap);
+    auto guard_res = bpm_->NewPageWrite(PageType::kHeap);
     if (!guard_res.ok()) return guard_res.error();
-    PageGuard new_guard = std::move(guard_res.value());
+    WritePageGuard new_guard = std::move(guard_res.value());
     new_pid = new_guard.Id();
 
     SlottedPage new_sp = SlottedPage::Initialize(new_guard.GetPage(), PageType::kHeap);
@@ -118,9 +118,9 @@ Result<PageId> HeapTable::AppendNewHeapPage() {
   // Link previous tail page to new_pid.
   const PageId tail_pid = page_ids_.back();
   {
-    auto tail_guard_res = bpm_->FetchPage(tail_pid);
+    auto tail_guard_res = bpm_->FetchPageWrite(tail_pid);
     if (!tail_guard_res.ok()) return tail_guard_res.error();
-    PageGuard tail_guard = std::move(tail_guard_res.value());
+    WritePageGuard tail_guard = std::move(tail_guard_res.value());
 
     auto tail_sp = SlottedPage::Open(tail_guard.GetPage());
     if (!tail_sp.ok()) return tail_sp.error();
@@ -143,9 +143,9 @@ Result<RecordId> HeapTable::Insert(std::span<const std::byte> record) {
     if (free_res.ok() && free_res.value() < record.size()) {
       continue;
     }
-    auto guard_res = bpm_->FetchPage(pid);
+    auto guard_res = bpm_->FetchPageWrite(pid);
     if (!guard_res.ok()) return guard_res.error();
-    PageGuard guard = std::move(guard_res.value());
+    WritePageGuard guard = std::move(guard_res.value());
 
     auto sp_res = SlottedPage::Open(guard.GetPage());
     if (!sp_res.ok()) return sp_res.error();
@@ -167,9 +167,9 @@ Result<RecordId> HeapTable::Insert(std::span<const std::byte> record) {
   if (!new_pid_res.ok()) return new_pid_res.error();
   const PageId new_pid = new_pid_res.value();
 
-  auto guard_res = bpm_->FetchPage(new_pid);
+  auto guard_res = bpm_->FetchPageWrite(new_pid);
   if (!guard_res.ok()) return guard_res.error();
-  PageGuard guard = std::move(guard_res.value());
+  WritePageGuard guard = std::move(guard_res.value());
 
   auto sp_res = SlottedPage::Open(guard.GetPage());
   if (!sp_res.ok()) return sp_res.error();
@@ -188,11 +188,11 @@ Result<std::vector<std::byte>> HeapTable::Get(RecordId rid) const {
   if (!rid.IsValid() || rid.slot_id == kNextPageSlot || !OwnsPage(rid.page_id)) {
     return Result<std::vector<std::byte>>::Err(ErrorCode::kOutOfRange, "invalid RecordId");
   }
-  auto guard_res = bpm_->FetchPage(rid.page_id);
+  auto guard_res = bpm_->FetchPageRead(rid.page_id);
   if (!guard_res.ok()) return guard_res.error();
-  PageGuard guard = std::move(guard_res.value());
+  ReadPageGuard guard = std::move(guard_res.value());
 
-  auto sp_res = SlottedPage::Open(guard.GetPage());
+  auto sp_res = SlottedPage::Open(const_cast<Page&>(guard.GetPage()));
   if (!sp_res.ok()) return sp_res.error();
   const auto span_res = sp_res.value().Get(rid.slot_id);
   if (!span_res.ok()) return span_res.error();
@@ -204,9 +204,9 @@ Result<RecordId> HeapTable::Update(RecordId rid, std::span<const std::byte> new_
     return Result<RecordId>::Err(ErrorCode::kOutOfRange, "invalid RecordId");
   }
   {
-    auto guard_res = bpm_->FetchPage(rid.page_id);
+    auto guard_res = bpm_->FetchPageWrite(rid.page_id);
     if (!guard_res.ok()) return guard_res.error();
-    PageGuard guard = std::move(guard_res.value());
+    WritePageGuard guard = std::move(guard_res.value());
 
     auto sp_res = SlottedPage::Open(guard.GetPage());
     if (!sp_res.ok()) return sp_res.error();
@@ -235,9 +235,9 @@ Status HeapTable::Delete(RecordId rid) {
   if (!rid.IsValid() || rid.slot_id == kNextPageSlot || !OwnsPage(rid.page_id)) {
     return Status::Err(ErrorCode::kOutOfRange, "invalid RecordId");
   }
-  auto guard_res = bpm_->FetchPage(rid.page_id);
+  auto guard_res = bpm_->FetchPageWrite(rid.page_id);
   if (!guard_res.ok()) return Status(guard_res.error());
-  PageGuard guard = std::move(guard_res.value());
+  WritePageGuard guard = std::move(guard_res.value());
 
   auto sp_res = SlottedPage::Open(guard.GetPage());
   if (!sp_res.ok()) return Status(sp_res.error());
@@ -252,11 +252,11 @@ Status HeapTable::Delete(RecordId rid) {
 Status HeapTable::Scan(
     const std::function<bool(RecordId, std::span<const std::byte>)>& callback) const {
   for (const PageId pid : page_ids_) {
-    auto guard_res = bpm_->FetchPage(pid);
+    auto guard_res = bpm_->FetchPageRead(pid);
     if (!guard_res.ok()) return Status(guard_res.error());
-    PageGuard guard = std::move(guard_res.value());
+    ReadPageGuard guard = std::move(guard_res.value());
 
-    auto sp_res = SlottedPage::Open(guard.GetPage());
+    auto sp_res = SlottedPage::Open(const_cast<Page&>(guard.GetPage()));
     if (!sp_res.ok()) return Status(sp_res.error());
     const auto& sp = sp_res.value();
 
