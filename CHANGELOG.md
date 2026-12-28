@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P4-M3)
+- Full MVCC snapshot isolation integrated into `Database`, `Session`, `SeqScanExecutor`, `IndexPointScanExecutor`, `IndexRangeScanExecutor`, `QueryPlanner`, and `EXPLAIN`.
+- Snapshot-aware index fallback: `QueryPlanner` falls back to MVCC `SeqScan` (and `EXPLAIN` reports it) when `snapshot_ts < latest_commit_ts` or local uncommitted writes exist, while `IndexPointScan`/`IndexRangeScan` also verify `VersionStore` visibility.
+- Snapshot isolation, dirty-read prevention, repeatable reads, joins, rollback, and write-skew documentation tests in `tests/snapshot_isolation_test.cpp`.
+
 ### Added (P4-M2)
 - `VersionStore` (`version_store.hpp`, `version_store.cpp`) implementing stable logical `RowId`s, MVCC `RowVersion` chains, transaction-local staged inserts/updates/deletes, read-your-own-writes, tombstones, old-version retention, and compensation on storage errors.
 - Unit and integration tests in `tests/mvcc_versions_test.cpp`.

@@ -93,7 +93,8 @@ struct QueryPlan {
 /// Builds a logical plan and an optionally optimized physical plan for a BoundSelect.
 [[nodiscard]] Result<QueryPlan> BuildQueryPlan(const BoundSelect& select,
                                                StorageEngine& engine,
-                                               bool optimize = true);
+                                               bool optimize = true,
+                                               bool allow_index_scan = true);
 
 /// Instantiates an executable PhysicalOperator tree from a PhysicalPlanNode.
 [[nodiscard]] Result<OperatorPtr> BuildPhysicalOperators(const PhysicalPlanNode& plan,

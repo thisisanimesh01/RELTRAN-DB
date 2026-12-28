@@ -6,7 +6,9 @@
 #include "reltran/schema.hpp"
 #include "reltran/sql_binder.hpp"
 #include "reltran/storage_engine.hpp"
+#include "reltran/transaction_manager.hpp"
 #include "reltran/types.hpp"
+#include "reltran/version_store.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +32,8 @@ struct ExecutionContext {
   StorageEngine& engine;
   QueryLimits limits{};
   bool collect_stats{false};
+  VersionStore* version_store{nullptr};
+  const TransactionContext* txn{nullptr};
 };
 
 struct TupleHash {

@@ -34,12 +34,19 @@ Result<std::shared_ptr<TransactionContext>> TransactionManager::BeginTransaction
 }
 
 Status TransactionManager::Commit(const std::shared_ptr<TransactionContext>& txn) {
+  return CommitWithPublisher(txn, [](Timestamp) { return Status::Ok(); });
+}
+
+Status TransactionManager::CommitWithPublisher(
+    const std::shared_ptr<TransactionContext>& txn,
+    const std::function<Status(Timestamp)>& publisher) {
   if (txn == nullptr) {
     return Status::Err(ErrorCode::kInvalidArgument, "null transaction context");
   }
 
   // Serialized commit publication section.
   std::lock_guard<std::mutex> commit_lock(commit_mutex_);
+  Timestamp candidate_ts = kInvalidTimestamp;
   {
     std::lock_guard<std::mutex> txn_lock(txn->mutex);
     if (txn->state == TxnState::kCommitted) {
@@ -49,8 +56,17 @@ Status TransactionManager::Commit(const std::shared_ptr<TransactionContext>& txn
       return Status::Err(ErrorCode::kInvalidArgument,
                          "cannot commit an aborted transaction; issue ROLLBACK");
     }
-    const Timestamp cts = latest_commit_ts_.fetch_add(1, std::memory_order_acq_rel) + 1;
-    txn->commit_ts = cts;
+    candidate_ts = latest_commit_ts_.load(std::memory_order_acquire) + 1;
+  }
+
+  if (const Status ps = publisher(candidate_ts); !ps.ok()) {
+    return ps;
+  }
+
+  {
+    std::lock_guard<std::mutex> txn_lock(txn->mutex);
+    latest_commit_ts_.store(candidate_ts, std::memory_order_release);
+    txn->commit_ts = candidate_ts;
     txn->state = TxnState::kCommitted;
   }
 
