@@ -101,6 +101,21 @@ Status SeqScanExecutor::Init() {
   slot_idx_ = 1;
   page_buffer_.clear();
   page_cursor_ = 0;
+  if (ctx_->version_store != nullptr && ctx_->txn != nullptr) {
+    if (const Status s =
+            ctx_->version_store->EnsureTableLoaded(table_.id, table_.name, ctx_->engine);
+        !s.ok()) {
+      return s;
+    }
+    auto visible =
+        ctx_->version_store->ScanVisible(table_.id, ctx_->txn->id, ctx_->txn->snapshot_ts);
+    page_buffer_.reserve(visible.size());
+    for (auto& [_, vals] : visible) {
+      page_buffer_.push_back(Tuple{std::move(vals), std::nullopt});
+    }
+    initialized_ = true;
+    return Status::Ok();
+  }
   auto ht = ctx_->engine.OpenTable(table_.name);
   if (!ht.ok()) return Status(ht.error());
   heap_ = std::move(ht.value());
@@ -110,7 +125,18 @@ Status SeqScanExecutor::Init() {
 
 Result<std::optional<Tuple>> SeqScanExecutor::Next() {
   ScopedTimer timer(ctx_->collect_stats, elapsed_ns_);
-  if (!initialized_ || !heap_.has_value()) {
+  if (!initialized_) {
+    return Result<std::optional<Tuple>>::Err(ErrorCode::kInvalidArgument,
+                                             "SeqScanExecutor not initialized");
+  }
+  if (ctx_->version_store != nullptr && ctx_->txn != nullptr) {
+    if (page_cursor_ < page_buffer_.size()) {
+      ++rows_produced_;
+      return std::optional<Tuple>{std::move(page_buffer_[page_cursor_++])};
+    }
+    return std::optional<Tuple>{std::nullopt};
+  }
+  if (!heap_.has_value()) {
     return Result<std::optional<Tuple>>::Err(ErrorCode::kInvalidArgument,
                                              "SeqScanExecutor not initialized");
   }
@@ -126,10 +152,10 @@ Result<std::optional<Tuple>> SeqScanExecutor::Next() {
       return std::optional<Tuple>{std::nullopt};
     }
     const PageId pid = pids[page_idx_++];
-    auto guard_res = ctx_->engine.BufferPool().FetchPage(pid);
+    auto guard_res = ctx_->engine.BufferPool().FetchPageRead(pid);
     if (!guard_res.ok()) return guard_res.error();
-    PageGuard guard = std::move(guard_res.value());
-    auto sp_res = SlottedPage::Open(guard.GetPage());
+    ReadPageGuard guard = std::move(guard_res.value());
+    auto sp_res = SlottedPage::Open(const_cast<Page&>(guard.GetPage()));
     if (!sp_res.ok()) return sp_res.error();
     const auto& sp = sp_res.value();
     const std::uint16_t num_slots = sp.NumSlots();
@@ -186,6 +212,25 @@ Result<std::optional<Tuple>> IndexPointScanExecutor::Next() {
     return rid_res.error();
   }
 
+  if (ctx_->version_store != nullptr && ctx_->txn != nullptr) {
+    if (const Status s =
+            ctx_->version_store->EnsureTableLoaded(table_.id, table_.name, ctx_->engine);
+        !s.ok()) {
+      return s.error();
+    }
+    const auto row_id = ctx_->version_store->FindRowByRecordId(table_.id, rid_res.value());
+    if (!row_id.has_value()) {
+      return std::optional<Tuple>{std::nullopt};
+    }
+    auto vis = ctx_->version_store->ReadVisible(table_.id, *row_id, ctx_->txn->id,
+                                                ctx_->txn->snapshot_ts);
+    if (!vis.has_value()) {
+      return std::optional<Tuple>{std::nullopt};
+    }
+    ++rows_produced_;
+    return std::optional<Tuple>{Tuple{std::move(*vis), rid_res.value()}};
+  }
+
   auto ht_res = ctx_->engine.OpenTable(table_.name);
   if (!ht_res.ok()) return ht_res.error();
   const auto raw_res = ht_res.value().Get(rid_res.value());
@@ -234,6 +279,14 @@ Status IndexRangeScanExecutor::Init() {
     if (!include_high_ && k == high_) continue;
     rids_.push_back(rid);
   }
+  if (ctx_->version_store != nullptr && ctx_->txn != nullptr) {
+    if (const Status s =
+            ctx_->version_store->EnsureTableLoaded(table_.id, table_.name, ctx_->engine);
+        !s.ok()) {
+      return s;
+    }
+  }
+
   auto ht_res = ctx_->engine.OpenTable(table_.name);
   if (!ht_res.ok()) return Status(ht_res.error());
   heap_ = std::move(ht_res.value());
@@ -242,17 +295,29 @@ Status IndexRangeScanExecutor::Init() {
 
 Result<std::optional<Tuple>> IndexRangeScanExecutor::Next() {
   ScopedTimer timer(ctx_->collect_stats, elapsed_ns_);
-  if (cursor_ >= rids_.size() || !heap_.has_value()) {
-    return std::optional<Tuple>{std::nullopt};
-  }
-  const RecordId rid = rids_[cursor_++];
-  const auto raw_res = heap_->Get(rid);
-  if (!raw_res.ok()) return raw_res.error();
-  auto row_res = table_.schema.DecodeTuple(raw_res.value());
-  if (!row_res.ok()) return row_res.error();
+  while (cursor_ < rids_.size()) {
+    if (!heap_.has_value()) {
+      return std::optional<Tuple>{std::nullopt};
+    }
+    const RecordId rid = rids_[cursor_++];
+    if (ctx_->version_store != nullptr && ctx_->txn != nullptr) {
+      const auto row_id = ctx_->version_store->FindRowByRecordId(table_.id, rid);
+      if (!row_id.has_value()) continue;
+      auto vis = ctx_->version_store->ReadVisible(table_.id, *row_id, ctx_->txn->id,
+                                                  ctx_->txn->snapshot_ts);
+      if (!vis.has_value()) continue;
+      ++rows_produced_;
+      return std::optional<Tuple>{Tuple{std::move(*vis), rid}};
+    }
+    const auto raw_res = heap_->Get(rid);
+    if (!raw_res.ok()) return raw_res.error();
+    auto row_res = table_.schema.DecodeTuple(raw_res.value());
+    if (!row_res.ok()) return row_res.error();
 
-  ++rows_produced_;
-  return std::optional<Tuple>{Tuple{std::move(row_res.value()), rid}};
+    ++rows_produced_;
+    return std::optional<Tuple>{Tuple{std::move(row_res.value()), rid}};
+  }
+  return std::optional<Tuple>{std::nullopt};
 }
 
 void IndexRangeScanExecutor::Close() {

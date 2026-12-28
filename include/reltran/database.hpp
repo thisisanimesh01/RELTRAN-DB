@@ -6,6 +6,7 @@
 #include "reltran/sql_binder.hpp"
 #include "reltran/storage_engine.hpp"
 #include "reltran/transaction_manager.hpp"
+#include "reltran/version_store.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -86,17 +87,26 @@ class Database {
   [[nodiscard]] const StorageEngine& Engine() const noexcept { return *engine_; }
   [[nodiscard]] TransactionManager& TxnManager() noexcept { return *txn_mgr_; }
   [[nodiscard]] const TransactionManager& TxnManager() const noexcept { return *txn_mgr_; }
+  [[nodiscard]] VersionStore& Versions() noexcept { return *version_store_; }
+  [[nodiscard]] const VersionStore& Versions() const noexcept { return *version_store_; }
+
+  Status CommitTransaction(const std::shared_ptr<TransactionContext>& txn);
+  Status AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
+                          std::string_view reason = {});
 
  private:
   friend class Session;
 
   explicit Database(std::unique_ptr<StorageEngine> engine);
 
+  [[nodiscard]] bool CanUseCurrentIndexes(const BoundSelect& sel,
+                                          const TransactionContext* txn) const;
   [[nodiscard]] Result<ExecutionResult> ExecuteStatementInTxn(
       const BoundStatement& stmt, const std::shared_ptr<TransactionContext>& txn);
 
   std::unique_ptr<StorageEngine> engine_;
   std::unique_ptr<TransactionManager> txn_mgr_;
+  std::unique_ptr<VersionStore> version_store_;
   std::unique_ptr<Session> default_session_;
   mutable std::shared_mutex ddl_mutex_;
   std::atomic<bool> closed_{false};

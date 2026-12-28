@@ -22,13 +22,7 @@ bool IsDdlStatement(const BoundStatement& stmt) noexcept {
 
 Session::~Session() {
   if (active_txn_ != nullptr && !db_->IsClosed()) {
-    std::lock_guard<std::mutex> lk(active_txn_->mutex);
-    if (active_txn_->state == TxnState::kActive) {
-      // Unlock before calling Abort since Abort locks active_txn_->mutex
-    }
-  }
-  if (active_txn_ != nullptr && !db_->IsClosed()) {
-    (void)db_->TxnManager().Abort(active_txn_, "session destroyed");
+    (void)db_->AbortTransaction(active_txn_, "session destroyed");
   }
   active_txn_.reset();
 }
@@ -85,7 +79,7 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt) {
                                           "No active transaction to commit");
     }
     auto txn = std::move(active_txn_);
-    const Status s = db_->TxnManager().Commit(txn);
+    const Status s = db_->CommitTransaction(txn);
     if (!s.ok()) return s.error();
     return ExecutionResult{{}, {}, 0, "Transaction committed", {}};
   }
@@ -96,7 +90,7 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt) {
                                           "No active transaction to rollback");
     }
     auto txn = std::move(active_txn_);
-    const Status s = db_->TxnManager().Abort(txn, "explicit rollback");
+    const Status s = db_->AbortTransaction(txn, "explicit rollback");
     if (!s.ok()) return s.error();
     return ExecutionResult{{}, {}, 0, "Transaction rolled back", {}};
   }
@@ -128,7 +122,7 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt) {
     }
     auto res = db_->ExecuteStatementInTxn(stmt, active_txn_);
     if (!res.ok()) {
-      (void)db_->TxnManager().Abort(active_txn_, res.error().message());
+      (void)db_->AbortTransaction(active_txn_, res.error().message());
     }
     return res;
   }
@@ -139,10 +133,11 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt) {
   auto txn = std::move(txn_res.value());
   auto res = db_->ExecuteStatementInTxn(stmt, txn);
   if (!res.ok()) {
-    (void)db_->TxnManager().Abort(txn, res.error().message());
+    (void)db_->AbortTransaction(txn, res.error().message());
     return res.error();
   }
-  if (const Status cs = db_->TxnManager().Commit(txn); !cs.ok()) {
+  if (const Status cs = db_->CommitTransaction(txn); !cs.ok()) {
+    (void)db_->AbortTransaction(txn, cs.error().message());
     return cs.error();
   }
   return res;
@@ -151,7 +146,41 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt) {
 Database::Database(std::unique_ptr<StorageEngine> engine)
     : engine_(std::move(engine)),
       txn_mgr_(std::make_unique<TransactionManager>()),
+      version_store_(std::make_unique<VersionStore>()),
       default_session_(std::make_unique<Session>(*this)) {}
+
+Status Database::CommitTransaction(const std::shared_ptr<TransactionContext>& txn) {
+  return txn_mgr_->CommitWithPublisher(txn, [&](Timestamp cts) {
+    return version_store_->CommitTxn(txn->id, cts, *engine_);
+  });
+}
+
+Status Database::AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
+                                  std::string_view reason) {
+  if (txn != nullptr) {
+    version_store_->AbortTxn(txn->id);
+  }
+  return txn_mgr_->Abort(txn, reason);
+}
+
+bool Database::CanUseCurrentIndexes(const BoundSelect& sel,
+                                    const TransactionContext* txn) const {
+  if (txn == nullptr) return true;
+  if (txn->snapshot_ts < txn_mgr_->LatestCommitTimestamp()) {
+    return false;
+  }
+  for (const auto& t : sel.tables) {
+    if (version_store_->HasUncommittedWrites(t.table.id, txn->id)) {
+      return false;
+    }
+  }
+  for (const auto& j : sel.joins) {
+    if (version_store_->HasUncommittedWrites(j.right.table.id, txn->id)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 Database::~Database() {
   if (!closed_.load(std::memory_order_acquire)) {
@@ -202,7 +231,7 @@ Status Database::Close() {
 }
 
 Result<ExecutionResult> Database::ExecuteStatementInTxn(
-    const BoundStatement& stmt, const std::shared_ptr<TransactionContext>& /*txn*/) {
+    const BoundStatement& stmt, const std::shared_ptr<TransactionContext>& txn) {
   if (const auto* ct = std::get_if<BoundCreateTable>(&stmt.node)) {
     if (ct->if_not_exists && engine_->GetCatalog().GetTable(ct->table_name).ok()) {
       return ExecutionResult{{}, {}, 0, "Table already exists", {}};
@@ -231,10 +260,14 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
   }
 
   if (const auto* dt = std::get_if<BoundDropTable>(&stmt.node)) {
-    if (dt->if_exists && !engine_->GetCatalog().GetTable(dt->table_name).ok()) {
+    const auto tmeta = engine_->GetCatalog().GetTable(dt->table_name);
+    if (dt->if_exists && !tmeta.ok()) {
       return ExecutionResult{{}, {}, 0, "Table does not exist", {}};
     }
+    if (!tmeta.ok()) return tmeta.error();
+    const TableId dropped_id = tmeta.value().id;
     if (const Status s = engine_->DropTable(dt->table_name); !s.ok()) return s.error();
+    version_store_->DropTableState(dropped_id);
     return ExecutionResult{{}, {}, 0, "Table '" + dt->table_name + "' dropped", {}};
   }
 
@@ -257,14 +290,25 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
   }
 
   if (const auto* ins = std::get_if<BoundInsert>(&stmt.node)) {
-    // Pre-check uniqueness within the batch and against existing index entries before mutating.
+    if (const Status s =
+            version_store_->EnsureTableLoaded(ins->table.id, ins->table.name, *engine_);
+        !s.ok()) {
+      return s.error();
+    }
     const auto indexes = engine_->GetCatalog().ListIndexesForTable(ins->table.id);
+    const auto visible_rows =
+        version_store_->ScanVisible(ins->table.id, txn->id, txn->snapshot_ts);
     for (const auto& imeta : indexes) {
       const auto col_idx = ins->table.schema.FindColumn(imeta.column_name);
       if (!col_idx.has_value()) continue;
 
-      auto bt_res = engine_->OpenIndex(imeta.name);
-      if (!bt_res.ok()) return bt_res.error();
+      std::unordered_set<std::int64_t> existing_keys;
+      for (const auto& [_, vrow] : visible_rows) {
+        const auto ek = BTreeIndex::ExtractKey(vrow[*col_idx]);
+        if (ek.ok()) {
+          existing_keys.insert(ek.value());
+        }
+      }
       std::unordered_set<std::int64_t> batch_keys;
       for (const auto& row : ins->rows) {
         const auto key = BTreeIndex::ExtractKey(row[*col_idx]);
@@ -273,125 +317,91 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
           return Result<ExecutionResult>::Err(ErrorCode::kAlreadyExists,
                                               "duplicate key in INSERT batch");
         }
-        if (bt_res.value().Get(key.value()).ok()) {
+        if (existing_keys.contains(key.value())) {
           return Result<ExecutionResult>::Err(ErrorCode::kAlreadyExists,
                                               "duplicate key violates unique constraint");
         }
       }
     }
 
-    std::vector<RecordId> inserted_rids;
-    inserted_rids.reserve(ins->rows.size());
     for (const auto& row : ins->rows) {
-      auto rid = engine_->InsertRow(ins->table.name, row);
-      if (!rid.ok()) {
-        for (const RecordId prev_rid : inserted_rids) {
-          (void)engine_->DeleteRow(ins->table.name, prev_rid);
-        }
-        return rid.error();
-      }
-      inserted_rids.push_back(rid.value());
+      auto rid = version_store_->StageInsert(ins->table.id, txn->id, row);
+      if (!rid.ok()) return rid.error();
     }
     return ExecutionResult{{},
                            {},
-                           inserted_rids.size(),
-                           std::to_string(inserted_rids.size()) + " row(s) inserted",
+                           ins->rows.size(),
+                           std::to_string(ins->rows.size()) + " row(s) inserted",
                            {}};
   }
 
   if (const auto* upd = std::get_if<BoundUpdate>(&stmt.node)) {
-    auto table_res = engine_->OpenTable(upd->table.name);
-    if (!table_res.ok()) return table_res.error();
+    if (const Status s =
+            version_store_->EnsureTableLoaded(upd->table.id, upd->table.name, *engine_);
+        !s.ok()) {
+      return s.error();
+    }
+    const auto visible_rows =
+        version_store_->ScanVisible(upd->table.id, txn->id, txn->snapshot_ts);
 
     struct PendingUpdate {
-      RecordId rid;
+      RowId row_id;
       std::vector<Value> new_row;
     };
     std::vector<PendingUpdate> updates;
-    Status scan_err = Status::Ok();
-
-    const Status scan_s =
-        table_res.value().Scan([&](RecordId rid, std::span<const std::byte> bytes) {
-          auto row_res = upd->table.schema.DecodeTuple(bytes);
-          if (!row_res.ok()) {
-            scan_err = Status(row_res.error());
-            return false;
-          }
-          if (upd->where != nullptr) {
-            auto pred = EvalBoundPredicate(*upd->where, row_res.value());
-            if (!pred.ok()) {
-              scan_err = Status(pred.error());
-              return false;
-            }
-            if (!IsTrue(pred.value())) {
-              return true;
-            }
-          }
-          std::vector<Value> updated = row_res.value();
-          for (const auto& a : upd->assignments) {
-            auto val = EvalBoundExpr(*a.value, row_res.value());
-            if (!val.ok()) {
-              scan_err = Status(val.error());
-              return false;
-            }
-            auto casted = CastValue(val.value(), a.column_type);
-            if (!casted.ok()) {
-              scan_err = Status(casted.error());
-              return false;
-            }
-            if (casted.value().IsNull() && !a.nullable) {
-              scan_err = Status::Err(ErrorCode::kInvalidArgument,
-                                     "NULL value for NOT NULL column '" + a.column_name + "'");
-              return false;
-            }
-            updated[a.column_index] = std::move(casted.value());
-          }
-          updates.push_back(PendingUpdate{rid, std::move(updated)});
-          return true;
-        });
-    if (!scan_s.ok()) return scan_s.error();
-    if (!scan_err.ok()) return scan_err.error();
-
-    std::size_t count = 0;
-    for (const auto& u : updates) {
-      auto res = engine_->UpdateRow(upd->table.name, u.rid, u.new_row);
-      if (!res.ok()) return res.error();
-      ++count;
+    for (const auto& [row_id, row] : visible_rows) {
+      if (upd->where != nullptr) {
+        auto pred = EvalBoundPredicate(*upd->where, row);
+        if (!pred.ok()) return pred.error();
+        if (!IsTrue(pred.value())) continue;
+      }
+      std::vector<Value> updated = row;
+      for (const auto& a : upd->assignments) {
+        auto val = EvalBoundExpr(*a.value, row);
+        if (!val.ok()) return val.error();
+        auto casted = CastValue(val.value(), a.column_type);
+        if (!casted.ok()) return casted.error();
+        if (casted.value().IsNull() && !a.nullable) {
+          return Result<ExecutionResult>::Err(
+              ErrorCode::kInvalidArgument,
+              "NULL value for NOT NULL column '" + a.column_name + "'");
+        }
+        updated[a.column_index] = std::move(casted.value());
+      }
+      updates.push_back(PendingUpdate{row_id, std::move(updated)});
     }
-    return ExecutionResult{{}, {}, count, std::to_string(count) + " row(s) updated", {}};
+
+    for (const auto& u : updates) {
+      if (const Status s = version_store_->StageUpdate(upd->table.id, u.row_id, *txn, u.new_row);
+          !s.ok()) {
+        return s.error();
+      }
+    }
+    return ExecutionResult{
+        {}, {}, updates.size(), std::to_string(updates.size()) + " row(s) updated", {}};
   }
 
   if (const auto* del = std::get_if<BoundDelete>(&stmt.node)) {
-    auto table_res = engine_->OpenTable(del->table.name);
-    if (!table_res.ok()) return table_res.error();
+    if (const Status s =
+            version_store_->EnsureTableLoaded(del->table.id, del->table.name, *engine_);
+        !s.ok()) {
+      return s.error();
+    }
+    const auto visible_rows =
+        version_store_->ScanVisible(del->table.id, txn->id, txn->snapshot_ts);
 
-    std::vector<RecordId> to_delete;
-    Status scan_err = Status::Ok();
-    const Status scan_s =
-        table_res.value().Scan([&](RecordId rid, std::span<const std::byte> bytes) {
-          if (del->where != nullptr) {
-            auto row_res = del->table.schema.DecodeTuple(bytes);
-            if (!row_res.ok()) {
-              scan_err = Status(row_res.error());
-              return false;
-            }
-            auto pred = EvalBoundPredicate(*del->where, row_res.value());
-            if (!pred.ok()) {
-              scan_err = Status(pred.error());
-              return false;
-            }
-            if (!IsTrue(pred.value())) {
-              return true;
-            }
-          }
-          to_delete.push_back(rid);
-          return true;
-        });
-    if (!scan_s.ok()) return scan_s.error();
-    if (!scan_err.ok()) return scan_err.error();
+    std::vector<RowId> to_delete;
+    for (const auto& [row_id, row] : visible_rows) {
+      if (del->where != nullptr) {
+        auto pred = EvalBoundPredicate(*del->where, row);
+        if (!pred.ok()) return pred.error();
+        if (!IsTrue(pred.value())) continue;
+      }
+      to_delete.push_back(row_id);
+    }
 
-    for (const RecordId rid : to_delete) {
-      if (const Status s = engine_->DeleteRow(del->table.name, rid); !s.ok()) {
+    for (const RowId row_id : to_delete) {
+      if (const Status s = version_store_->StageDelete(del->table.id, row_id, *txn); !s.ok()) {
         return s.error();
       }
     }
@@ -400,10 +410,11 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
   }
 
   if (const auto* sel = std::get_if<BoundSelect>(&stmt.node)) {
-    auto plan_res = BuildQueryPlan(*sel, *engine_, true);
+    const bool allow_idx = CanUseCurrentIndexes(*sel, txn.get());
+    auto plan_res = BuildQueryPlan(*sel, *engine_, true, allow_idx);
     if (!plan_res.ok()) return plan_res.error();
 
-    ExecutionContext ctx{*engine_, QueryLimits{}, false};
+    ExecutionContext ctx{*engine_, QueryLimits{}, false, version_store_.get(), txn.get()};
     auto op_res = BuildPhysicalOperators(plan_res.value().physical_root, ctx);
     if (!op_res.ok()) return op_res.error();
 
@@ -435,7 +446,8 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
       return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument,
                                           "EXPLAIN currently supports SELECT statements only");
     }
-    auto plan_res = BuildQueryPlan(*inner_sel, *engine_, true);
+    const bool allow_idx = CanUseCurrentIndexes(*inner_sel, txn.get());
+    auto plan_res = BuildQueryPlan(*inner_sel, *engine_, true, allow_idx);
     if (!plan_res.ok()) return plan_res.error();
 
     if (!exp->analyze) {
@@ -444,7 +456,7 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
           {"QUERY PLAN"}, {{Value::Varchar(text)}}, 0, {}, std::move(text)};
     }
 
-    ExecutionContext ctx{*engine_, QueryLimits{}, true};
+    ExecutionContext ctx{*engine_, QueryLimits{}, true, version_store_.get(), txn.get()};
     auto op_res = BuildPhysicalOperators(plan_res.value().physical_root, ctx);
     if (!op_res.ok()) return op_res.error();
     OperatorPtr root = std::move(op_res.value());

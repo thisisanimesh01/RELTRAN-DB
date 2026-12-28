@@ -139,6 +139,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/query_executor_test.cpp
     tests/serialization_io_test.cpp
     tests/slotted_page_test.cpp
+    tests/snapshot_isolation_test.cpp
     tests/sql_binder_test.cpp
     tests/sql_ddl_dml_test.cpp
     tests/sql_differential_test.cpp

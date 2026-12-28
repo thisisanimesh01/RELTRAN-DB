@@ -326,10 +326,11 @@ PhysicalPlanNode BuildTableScanPlan(const TableMetadata& table,
                                     double base_rows,
                                     std::vector<BoundExprPtr> pushed_conjuncts,
                                     StorageEngine& engine,
-                                    bool optimize) {
+                                    bool optimize,
+                                    bool allow_index_scan) {
   const std::vector<IndexMetadata> indexes = engine.GetCatalog().ListIndexesForTable(table.id);
 
-  if (optimize && !indexes.empty() && !pushed_conjuncts.empty()) {
+  if (optimize && allow_index_scan && !indexes.empty() && !pushed_conjuncts.empty()) {
     // 1. Try IndexPointScan (col = const)
     for (const auto& idx : indexes) {
       const auto col_idx_opt = table.schema.FindColumn(idx.column_name);
@@ -659,7 +660,10 @@ void FormatPlanRecursive(const PhysicalPlanNode& plan,
 
 }  // namespace
 
-Result<QueryPlan> BuildQueryPlan(const BoundSelect& select, StorageEngine& engine, bool optimize) {
+Result<QueryPlan> BuildQueryPlan(const BoundSelect& select,
+                                 StorageEngine& engine,
+                                 bool optimize,
+                                 bool allow_index_scan) {
   std::vector<std::string> col_names;
   std::vector<BoundProjection> projs;
   col_names.reserve(select.projections.size());
@@ -826,11 +830,13 @@ Result<QueryPlan> BuildQueryPlan(const BoundSelect& select, StorageEngine& engin
       }
 
       root = BuildTableScanPlan(ordered[0].table, ordered[0].est_rows,
-                                std::move(per_table_preds[0]), engine, optimize);
+                                std::move(per_table_preds[0]), engine, optimize,
+                                allow_index_scan);
       std::size_t left_cols = ordered[0].col_count;
       for (std::size_t ti = 1; ti < ordered.size(); ++ti) {
         PhysicalPlanNode right = BuildTableScanPlan(ordered[ti].table, ordered[ti].est_rows,
-                                                    std::move(per_table_preds[ti]), engine, optimize);
+                                                    std::move(per_table_preds[ti]), engine,
+                                                    optimize, allow_index_scan);
         const std::size_t right_cols = ordered[ti].col_count;
         const std::size_t total_so_far = left_cols + right_cols;
 
@@ -895,12 +901,14 @@ Result<QueryPlan> BuildQueryPlan(const BoundSelect& select, StorageEngine& engin
       }
 
       root = BuildTableScanPlan(entries[0].table, entries[0].est_rows,
-                                std::move(per_table_preds[0]), engine, optimize);
+                                std::move(per_table_preds[0]), engine, optimize,
+                                allow_index_scan);
       std::size_t left_cols = entries[0].col_count;
       for (std::size_t i = 0; i < select.joins.size(); ++i) {
         const auto& j = select.joins[i];
         PhysicalPlanNode right = BuildTableScanPlan(entries[i + 1].table, entries[i + 1].est_rows,
-                                                    std::move(per_table_preds[i + 1]), engine, optimize);
+                                                    std::move(per_table_preds[i + 1]), engine,
+                                                    optimize, allow_index_scan);
         std::vector<BoundExprPtr> on_conj;
         if (j.on_condition != nullptr) {
           BoundExprPtr oc = CloneBoundExpr(*j.on_condition);
