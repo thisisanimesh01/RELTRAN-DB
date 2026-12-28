@@ -147,18 +147,24 @@ Database::Database(std::unique_ptr<StorageEngine> engine)
     : engine_(std::move(engine)),
       txn_mgr_(std::make_unique<TransactionManager>()),
       version_store_(std::make_unique<VersionStore>()),
+      lock_mgr_(std::make_unique<LockManager>()),
       default_session_(std::make_unique<Session>(*this)) {}
 
 Status Database::CommitTransaction(const std::shared_ptr<TransactionContext>& txn) {
-  return txn_mgr_->CommitWithPublisher(txn, [&](Timestamp cts) {
+  const Status s = txn_mgr_->CommitWithPublisher(txn, [&](Timestamp cts) {
     return version_store_->CommitTxn(txn->id, cts, *engine_);
   });
+  if (s.ok() && txn != nullptr) {
+    lock_mgr_->ReleaseAll(txn->id);
+  }
+  return s;
 }
 
 Status Database::AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
                                   std::string_view reason) {
   if (txn != nullptr) {
     version_store_->AbortTxn(txn->id);
+    lock_mgr_->ReleaseAll(txn->id);
   }
   return txn_mgr_->Abort(txn, reason);
 }
@@ -296,6 +302,26 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
       return s.error();
     }
     const auto indexes = engine_->GetCatalog().ListIndexesForTable(ins->table.id);
+    for (const auto& imeta : indexes) {
+      const auto col_idx = ins->table.schema.FindColumn(imeta.column_name);
+      if (!col_idx.has_value()) continue;
+
+      std::unordered_set<std::int64_t> batch_keys;
+      for (const auto& row : ins->rows) {
+        const auto key = BTreeIndex::ExtractKey(row[*col_idx]);
+        if (!key.ok()) return key.error();
+        if (!batch_keys.insert(key.value()).second) {
+          return Result<ExecutionResult>::Err(ErrorCode::kAlreadyExists,
+                                              "duplicate key in INSERT batch");
+        }
+        if (const Status ls = lock_mgr_->AcquireLock(
+                txn->id, LockResource::IndexKey(imeta.id, key.value()), LockMode::kExclusive);
+            !ls.ok()) {
+          return ls.error();
+        }
+      }
+    }
+
     const auto visible_rows =
         version_store_->ScanVisible(ins->table.id, txn->id, txn->snapshot_ts);
     for (const auto& imeta : indexes) {
@@ -309,14 +335,9 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
           existing_keys.insert(ek.value());
         }
       }
-      std::unordered_set<std::int64_t> batch_keys;
       for (const auto& row : ins->rows) {
         const auto key = BTreeIndex::ExtractKey(row[*col_idx]);
         if (!key.ok()) return key.error();
-        if (!batch_keys.insert(key.value()).second) {
-          return Result<ExecutionResult>::Err(ErrorCode::kAlreadyExists,
-                                              "duplicate key in INSERT batch");
-        }
         if (existing_keys.contains(key.value())) {
           return Result<ExecutionResult>::Err(ErrorCode::kAlreadyExists,
                                               "duplicate key violates unique constraint");
@@ -371,7 +392,25 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
       updates.push_back(PendingUpdate{row_id, std::move(updated)});
     }
 
+    const auto indexes = engine_->GetCatalog().ListIndexesForTable(upd->table.id);
     for (const auto& u : updates) {
+      if (const Status ls = lock_mgr_->AcquireLock(
+              txn->id, LockResource::Row(upd->table.id, u.row_id), LockMode::kExclusive);
+          !ls.ok()) {
+        return ls.error();
+      }
+      for (const auto& imeta : indexes) {
+        const auto col_idx = upd->table.schema.FindColumn(imeta.column_name);
+        if (!col_idx.has_value()) continue;
+        const auto key = BTreeIndex::ExtractKey(u.new_row[*col_idx]);
+        if (key.ok()) {
+          if (const Status ks = lock_mgr_->AcquireLock(
+                  txn->id, LockResource::IndexKey(imeta.id, key.value()), LockMode::kExclusive);
+              !ks.ok()) {
+            return ks.error();
+          }
+        }
+      }
       if (const Status s = version_store_->StageUpdate(upd->table.id, u.row_id, *txn, u.new_row);
           !s.ok()) {
         return s.error();
@@ -401,6 +440,11 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
     }
 
     for (const RowId row_id : to_delete) {
+      if (const Status ls = lock_mgr_->AcquireLock(
+              txn->id, LockResource::Row(del->table.id, row_id), LockMode::kExclusive);
+          !ls.ok()) {
+        return ls.error();
+      }
       if (const Status s = version_store_->StageDelete(del->table.id, row_id, *txn); !s.ok()) {
         return s.error();
       }

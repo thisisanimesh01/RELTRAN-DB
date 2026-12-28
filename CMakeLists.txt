@@ -63,6 +63,7 @@ add_library(reltran_core STATIC
   src/error.cpp
   src/file_io.cpp
   src/heap_table.cpp
+  src/lock_manager.cpp
   src/logger.cpp
   src/lru_k_replacer.cpp
   src/page.cpp
@@ -134,6 +135,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/core_types_test.cpp
     tests/disk_manager_test.cpp
     tests/heap_catalog_test.cpp
+    tests/lock_manager_test.cpp
     tests/mvcc_versions_test.cpp
     tests/page_manager_test.cpp
     tests/query_executor_test.cpp

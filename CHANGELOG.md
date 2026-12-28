@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P4-M4)
+- `LockManager` (`lock_manager.hpp`, `lock_manager.cpp`) supporting shared/exclusive locks on logical `RowId`s and unique index keys, lock upgrades, bounded waiting, cancellation, and wait-for graph tracking.
+- Integrated row/index-key locking and first-committer-wins write-write conflict detection into `Database::ExecuteStatementInTxn`.
+- Lock compatibility, timeout, cancellation, write-conflict, and PK insert race tests in `tests/lock_manager_test.cpp`.
+
 ### Added (P4-M3)
 - Full MVCC snapshot isolation integrated into `Database`, `Session`, `SeqScanExecutor`, `IndexPointScanExecutor`, `IndexRangeScanExecutor`, `QueryPlanner`, and `EXPLAIN`.
 - Snapshot-aware index fallback: `QueryPlanner` falls back to MVCC `SeqScan` (and `EXPLAIN` reports it) when `snapshot_ts < latest_commit_ts` or local uncommitted writes exist, while `IndexPointScan`/`IndexRangeScan` also verify `VersionStore` visibility.

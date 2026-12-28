@@ -2,6 +2,7 @@
 
 #include "reltran/config.hpp"
 #include "reltran/error.hpp"
+#include "reltran/lock_manager.hpp"
 #include "reltran/schema.hpp"
 #include "reltran/sql_binder.hpp"
 #include "reltran/storage_engine.hpp"
@@ -89,6 +90,8 @@ class Database {
   [[nodiscard]] const TransactionManager& TxnManager() const noexcept { return *txn_mgr_; }
   [[nodiscard]] VersionStore& Versions() noexcept { return *version_store_; }
   [[nodiscard]] const VersionStore& Versions() const noexcept { return *version_store_; }
+  [[nodiscard]] LockManager& Locks() noexcept { return *lock_mgr_; }
+  [[nodiscard]] const LockManager& Locks() const noexcept { return *lock_mgr_; }
 
   Status CommitTransaction(const std::shared_ptr<TransactionContext>& txn);
   Status AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
@@ -107,6 +110,7 @@ class Database {
   std::unique_ptr<StorageEngine> engine_;
   std::unique_ptr<TransactionManager> txn_mgr_;
   std::unique_ptr<VersionStore> version_store_;
+  std::unique_ptr<LockManager> lock_mgr_;
   std::unique_ptr<Session> default_session_;
   mutable std::shared_mutex ddl_mutex_;
   std::atomic<bool> closed_{false};
