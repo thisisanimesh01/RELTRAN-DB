@@ -4,6 +4,9 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P5-M6)
+- Added deterministic fault injection and corruption detection test suite (`tests/fault_injection_test.cpp`) covering torn writes, corrupted page/free-list/index headers, mid-log WAL corruption, `WalManager::FaultPoint` I/O hooks, interrupted backup staging, and a multi-table/multi-index child-process crash matrix validated against a reference model.
+
 ### Added (P5-M5)
 - Implemented quiesced/checkpointed `BackupManager` (`backup.hpp`, `backup.cpp`), `Database::Backup()`, and `Database::Restore()` with CRC32C-verified `backup.manifest`, atomic temporary-directory staging, path-traversal/symlink rejection, and existing-destination protection.
 - Added CLI `--backup`, `--restore`, and interactive `.backup` commands in `src/main.cpp`, plus `tests/backup_restore_test.cpp`.
