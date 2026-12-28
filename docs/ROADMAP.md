@@ -32,8 +32,8 @@ Seven phases, 47 milestones.
 - [x] **P4-M3**: Snapshot isolation
 - [x] **P4-M4**: Lock management and write conflicts
 - [x] **P4-M5**: Deadlock detection and rollback
-- [ ] **P4-M6**: Concurrent readers and writers *(in progress)*
-- [ ] **P4-M7**: Version reclamation and stress testing
+- [x] **P4-M6**: Concurrent readers and writers
+- [ ] **P4-M7**: Version reclamation and stress testing *(in progress)*
 
 ## Phase 5: Durability, Recovery and Reliability
 - [ ] **P5-M1**: Write-ahead logging

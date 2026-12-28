@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P4-M6)
+- Multi-threaded concurrent reader/writer tests (`tests/concurrent_execution_test.cpp`) covering the `accounts` demo, partitioned writers alongside a long-lived snapshot reader, and 8-worker mixed read/write balance transfer invariants.
+- Multi-threaded concurrency benchmark (`benchmarks/concurrency_bench.cpp`, target `reltran_concurrency_bench`) measuring throughput and p50/p95/p99 latency across 1, 2, 4, and 8 worker threads.
+
 ### Added (P4-M5)
 - Fail-closed database guard (`failed_closed_`) on unrecoverable storage/I/O errors during commit publication (`database.hpp`, `database.cpp`).
 - Deterministic 2-transaction SQL deadlock, 3-transaction wait-for cycle, victim cleanup, and multi-statement rollback consistency tests in `tests/deadlock_rollback_test.cpp`.
