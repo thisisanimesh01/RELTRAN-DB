@@ -5,6 +5,7 @@
 
 #include <cerrno>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -84,9 +85,28 @@ Status FileHandle::Close() {
   if (fd_ < 0) {
     return Status::Ok();
   }
+  (void)::flock(fd_, LOCK_UN);
   const int fd = std::exchange(fd_, -1);
   if (::close(fd) != 0) {
     return MakeErrnoStatus(errno, "failed to close file");
+  }
+  return Status::Ok();
+}
+
+Status FileHandle::TryLockExclusive() {
+  if (fd_ < 0) {
+    return Status::Err(ErrorCode::kInvalidArgument, "file is not open");
+  }
+  while (::flock(fd_, LOCK_EX | LOCK_NB) != 0) {
+    if (errno == EINTR) continue;
+    if (errno == EWOULDBLOCK || errno == EAGAIN) {
+      return Status::Err(ErrorCode::kResourceExhausted,
+                         "database file is already locked by another open handle or process");
+    }
+    if (errno == ENOTSUP || errno == EINVAL) {
+      return Status::Ok();
+    }
+    return MakeErrnoStatus(errno, "flock(LOCK_EX | LOCK_NB) failed");
   }
   return Status::Ok();
 }

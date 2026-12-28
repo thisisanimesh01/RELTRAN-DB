@@ -219,6 +219,11 @@ Status BufferPoolManager::UnpinPage(PageId page_id, bool is_dirty) {
           return us;
         }
       }
+      if (const Status fs = frame.page.FinalizeHeader(); !fs.ok()) {
+        --frame.pin_count;
+        if (frame.pin_count == 0) replacer_.SetEvictable(it->second, true);
+        return fs;
+      }
       auto rlsn = wal_->LogPageRedo(wtxn, page_id, frame.page.RawData());
       if (!rlsn.ok()) {
         --frame.pin_count;
