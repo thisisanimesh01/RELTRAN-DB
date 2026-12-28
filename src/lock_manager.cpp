@@ -189,6 +189,14 @@ void LockManager::CancelTxn(TxnId txn_id) {
   cv_.notify_all();
 }
 
+void LockManager::CancelAll() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (const auto& [tid, _] : wait_for_) {
+    cancelled_txns_.insert(tid);
+  }
+  cv_.notify_all();
+}
+
 std::optional<std::vector<TxnId>> LockManager::DetectDeadlockCycle() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return FindCycleLocked();

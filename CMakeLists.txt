@@ -54,7 +54,7 @@ if(RELTRAN_ENABLE_COVERAGE)
     message(FATAL_ERROR "RELTRAN_ENABLE_COVERAGE requires GCC.")
   endif()
 
-  target_compile_options(reltran_compile_options INTERFACE --coverage)
+  target_compile_options(reltran_compile_options INTERFACE --coverage -fprofile-update=atomic)
   target_link_options(reltran_compile_options INTERFACE --coverage)
 endif()
 

@@ -11,6 +11,35 @@
 
 namespace reltran::sql {
 
+namespace detail {
+struct DatabaseImpl {
+  explicit DatabaseImpl(std::unique_ptr<StorageEngine> eng)
+      : engine(std::move(eng)),
+        txn_mgr(std::make_unique<TransactionManager>()),
+        version_store(std::make_unique<VersionStore>()),
+        lock_mgr(std::make_unique<LockManager>()) {}
+
+  Status CommitTransaction(const std::shared_ptr<TransactionContext>& txn);
+  Status AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
+                          std::string_view reason = {});
+  [[nodiscard]] bool CanUseCurrentIndexes(const BoundSelect& sel,
+                                          const TransactionContext* txn) const;
+  std::size_t ReclaimObsoleteVersions();
+  [[nodiscard]] DatabaseStats GetStats() const;
+  [[nodiscard]] Result<ExecutionResult> ExecuteStatementInTxn(
+      const BoundStatement& stmt, const std::shared_ptr<TransactionContext>& txn);
+
+  std::unique_ptr<StorageEngine> engine;
+  std::unique_ptr<TransactionManager> txn_mgr;
+  std::unique_ptr<VersionStore> version_store;
+  std::unique_ptr<LockManager> lock_mgr;
+  mutable std::shared_mutex ddl_mutex;
+  mutable std::shared_mutex index_read_mutex;
+  std::atomic<bool> closed{false};
+  std::atomic<bool> failed_closed{false};
+};
+}  // namespace detail
+
 namespace {
 bool IsDdlStatement(const BoundStatement& stmt) noexcept {
   return std::holds_alternative<BoundCreateTable>(stmt.node) ||
@@ -21,34 +50,40 @@ bool IsDdlStatement(const BoundStatement& stmt) noexcept {
 }  // namespace
 
 Session::~Session() {
-  if (active_txn_ != nullptr && !db_->IsClosed()) {
-    (void)db_->AbortTransaction(active_txn_, "session destroyed");
+  if (active_txn_ != nullptr) {
+    if (auto db = impl_.lock()) {
+      if (!db->closed.load(std::memory_order_acquire)) {
+        (void)db->AbortTransaction(active_txn_, "session destroyed");
+      }
+    }
   }
   active_txn_.reset();
 }
 
 Result<ExecutionResult> Session::Execute(std::string_view sql) {
-  if (db_->IsClosed()) {
+  auto db = impl_.lock();
+  if (!db || db->closed.load(std::memory_order_acquire)) {
     return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument, "Database is closed");
   }
-  if (db_->IsFailedClosed()) {
+  if (db->failed_closed.load(std::memory_order_acquire)) {
     return Result<ExecutionResult>::Err(
         ErrorCode::kIoError,
         "Database is in fail-closed state after an unrecoverable storage error");
   }
   auto ast_res = ParseStatement(sql);
   if (!ast_res.ok()) return ast_res.error();
-  auto bound_res = BindStatement(*ast_res.value(), db_->Engine().GetCatalog());
+  auto bound_res = BindStatement(*ast_res.value(), db->engine->GetCatalog());
   if (!bound_res.ok()) return bound_res.error();
-  return ExecuteBound(*bound_res.value());
+  return ExecuteBound(*bound_res.value(), *db);
 }
 
 Result<std::vector<ExecutionResult>> Session::ExecuteScript(std::string_view sql) {
-  if (db_->IsClosed()) {
+  auto db = impl_.lock();
+  if (!db || db->closed.load(std::memory_order_acquire)) {
     return Result<std::vector<ExecutionResult>>::Err(ErrorCode::kInvalidArgument,
                                                      "Database is closed");
   }
-  if (db_->IsFailedClosed()) {
+  if (db->failed_closed.load(std::memory_order_acquire)) {
     return Result<std::vector<ExecutionResult>>::Err(
         ErrorCode::kIoError,
         "Database is in fail-closed state after an unrecoverable storage error");
@@ -58,17 +93,18 @@ Result<std::vector<ExecutionResult>> Session::ExecuteScript(std::string_view sql
   std::vector<ExecutionResult> results;
   results.reserve(stmts_res.value().size());
   for (const auto& stmt : stmts_res.value()) {
-    auto bound_res = BindStatement(*stmt, db_->Engine().GetCatalog());
+    auto bound_res = BindStatement(*stmt, db->engine->GetCatalog());
     if (!bound_res.ok()) return bound_res.error();
-    auto exec_res = ExecuteBound(*bound_res.value());
+    auto exec_res = ExecuteBound(*bound_res.value(), *db);
     if (!exec_res.ok()) return exec_res.error();
     results.push_back(std::move(exec_res.value()));
   }
   return results;
 }
 
-Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt) {
-  if (db_->IsClosed()) {
+Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt,
+                                              detail::DatabaseImpl& db) {
+  if (db.closed.load(std::memory_order_acquire)) {
     return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument, "Database is closed");
   }
 
@@ -77,7 +113,7 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt) {
       return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument,
                                           "Nested transactions are not supported");
     }
-    auto txn_res = db_->TxnManager().BeginTransaction(true);
+    auto txn_res = db.txn_mgr->BeginTransaction(true);
     if (!txn_res.ok()) return txn_res.error();
     active_txn_ = std::move(txn_res.value());
     return ExecutionResult{{}, {}, 0, "Transaction started", {}};
@@ -89,8 +125,11 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt) {
                                           "No active transaction to commit");
     }
     auto txn = std::move(active_txn_);
-    const Status s = db_->CommitTransaction(txn);
-    if (!s.ok()) return s.error();
+    const Status s = db.CommitTransaction(txn);
+    if (!s.ok()) {
+      (void)db.AbortTransaction(txn, s.error().message());
+      return s.error();
+    }
     return ExecutionResult{{}, {}, 0, "Transaction committed", {}};
   }
 
@@ -100,7 +139,7 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt) {
                                           "No active transaction to rollback");
     }
     auto txn = std::move(active_txn_);
-    const Status s = db_->AbortTransaction(txn, "explicit rollback");
+    const Status s = db.AbortTransaction(txn, "explicit rollback");
     if (!s.ok()) return s.error();
     return ExecutionResult{{}, {}, 0, "Transaction rolled back", {}};
   }
@@ -111,16 +150,22 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt) {
           ErrorCode::kInvalidArgument,
           "Transactional DDL is not supported inside an explicit transaction");
     }
-    std::unique_lock<std::shared_mutex> ddl_lock(db_->ddl_mutex_);
-    if (db_->TxnManager().ActiveTransactionCount() > 0) {
+    std::unique_lock<std::shared_mutex> ddl_lock(db.ddl_mutex);
+    if (db.closed.load(std::memory_order_acquire)) {
+      return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument, "Database is closed");
+    }
+    if (db.txn_mgr->ActiveTransactionCount() > 0) {
       return Result<ExecutionResult>::Err(
           ErrorCode::kResourceExhausted,
           "Cannot execute DDL while other transactions are active");
     }
-    return db_->ExecuteStatementInTxn(stmt, nullptr);
+    return db.ExecuteStatementInTxn(stmt, nullptr);
   }
 
-  std::shared_lock<std::shared_mutex> ddl_lock(db_->ddl_mutex_);
+  std::shared_lock<std::shared_mutex> ddl_lock(db.ddl_mutex);
+  if (db.closed.load(std::memory_order_acquire)) {
+    return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument, "Database is closed");
+  }
   if (active_txn_ != nullptr) {
     {
       std::lock_guard<std::mutex> tlock(active_txn_->mutex);
@@ -130,49 +175,43 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt) {
             "Current transaction is aborted; issue ROLLBACK");
       }
     }
-    auto res = db_->ExecuteStatementInTxn(stmt, active_txn_);
+    auto res = db.ExecuteStatementInTxn(stmt, active_txn_);
     if (!res.ok()) {
-      (void)db_->AbortTransaction(active_txn_, res.error().message());
+      (void)db.AbortTransaction(active_txn_, res.error().message());
     }
     return res;
   }
 
   // Autocommit mode: wrap single statement in an implicit transaction.
-  auto txn_res = db_->TxnManager().BeginTransaction(false);
+  auto txn_res = db.txn_mgr->BeginTransaction(false);
   if (!txn_res.ok()) return txn_res.error();
   auto txn = std::move(txn_res.value());
-  auto res = db_->ExecuteStatementInTxn(stmt, txn);
+  auto res = db.ExecuteStatementInTxn(stmt, txn);
   if (!res.ok()) {
-    (void)db_->AbortTransaction(txn, res.error().message());
+    (void)db.AbortTransaction(txn, res.error().message());
     return res.error();
   }
-  if (const Status cs = db_->CommitTransaction(txn); !cs.ok()) {
-    (void)db_->AbortTransaction(txn, cs.error().message());
+  if (const Status cs = db.CommitTransaction(txn); !cs.ok()) {
+    (void)db.AbortTransaction(txn, cs.error().message());
     return cs.error();
   }
   return res;
 }
 
-Database::Database(std::unique_ptr<StorageEngine> engine)
-    : engine_(std::move(engine)),
-      txn_mgr_(std::make_unique<TransactionManager>()),
-      version_store_(std::make_unique<VersionStore>()),
-      lock_mgr_(std::make_unique<LockManager>()),
-      default_session_(std::make_unique<Session>(*this)) {}
-
-Status Database::CommitTransaction(const std::shared_ptr<TransactionContext>& txn) {
-  const Status s = txn_mgr_->CommitWithPublisher(txn, [&](Timestamp cts) {
-    return version_store_->CommitTxn(txn->id, cts, *engine_);
+Status detail::DatabaseImpl::CommitTransaction(const std::shared_ptr<TransactionContext>& txn) {
+  std::unique_lock<std::shared_mutex> idx_lk(index_read_mutex);
+  const Status s = txn_mgr->CommitWithPublisher(txn, [&](Timestamp cts) {
+    return version_store->CommitTxn(txn->id, cts, *engine);
   });
   if (!s.ok()) {
     const ErrorCode c = s.error().code();
     if (c == ErrorCode::kIoError || c == ErrorCode::kCorruptedData ||
         c == ErrorCode::kChecksumMismatch) {
-      failed_closed_.store(true, std::memory_order_release);
+      failed_closed.store(true, std::memory_order_release);
     }
   }
   if (s.ok() && txn != nullptr) {
-    lock_mgr_->ReleaseAll(txn->id);
+    lock_mgr->ReleaseAll(txn->id);
     if (txn->commit_ts % 64 == 0) {
       (void)ReclaimObsoleteVersions();
     }
@@ -180,14 +219,14 @@ Status Database::CommitTransaction(const std::shared_ptr<TransactionContext>& tx
   return s;
 }
 
-std::size_t Database::ReclaimObsoleteVersions() {
-  return version_store_->ReclaimVersions(txn_mgr_->OldestActiveSnapshot());
+std::size_t detail::DatabaseImpl::ReclaimObsoleteVersions() {
+  return version_store->ReclaimVersions(txn_mgr->OldestActiveSnapshot());
 }
 
-DatabaseStats Database::GetStats() const {
-  const auto tstats = txn_mgr_->GetStats();
-  const auto lstats = lock_mgr_->GetStats();
-  const auto vstats = version_store_->GetStats();
+DatabaseStats detail::DatabaseImpl::GetStats() const {
+  const auto tstats = txn_mgr->GetStats();
+  const auto lstats = lock_mgr->GetStats();
+  const auto vstats = version_store->GetStats();
   DatabaseStats out;
   out.active_transactions = tstats.active_txns;
   out.committed_transactions = tstats.committed_txns;
@@ -201,42 +240,46 @@ DatabaseStats Database::GetStats() const {
   return out;
 }
 
-Status Database::AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
-                                  std::string_view reason) {
+Status detail::DatabaseImpl::AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
+                                              std::string_view reason) {
   if (txn != nullptr) {
-    version_store_->AbortTxn(txn->id);
-    lock_mgr_->ReleaseAll(txn->id);
+    version_store->AbortTxn(txn->id);
+    lock_mgr->ReleaseAll(txn->id);
   }
-  return txn_mgr_->Abort(txn, reason);
+  return txn_mgr->Abort(txn, reason);
 }
 
-bool Database::CanUseCurrentIndexes(const BoundSelect& sel,
-                                    const TransactionContext* txn) const {
+bool detail::DatabaseImpl::CanUseCurrentIndexes(const BoundSelect& sel,
+                                                const TransactionContext* txn) const {
   if (txn == nullptr) return true;
-  if (txn->snapshot_ts < txn_mgr_->LatestCommitTimestamp()) {
+  if (txn->snapshot_ts < txn_mgr->LatestCommitTimestamp()) {
     return false;
   }
   for (const auto& t : sel.tables) {
-    if (version_store_->HasUncommittedWrites(t.table.id, txn->id)) {
+    if (version_store->HasUncommittedWrites(t.table.id, txn->id)) {
       return false;
     }
   }
   for (const auto& j : sel.joins) {
-    if (version_store_->HasUncommittedWrites(j.right.table.id, txn->id)) {
+    if (version_store->HasUncommittedWrites(j.right.table.id, txn->id)) {
       return false;
     }
   }
   return true;
 }
 
+Database::Database(std::unique_ptr<StorageEngine> engine)
+    : impl_(std::make_shared<detail::DatabaseImpl>(std::move(engine))),
+      default_session_(std::make_unique<Session>(impl_)) {}
+
 Database::~Database() {
-  if (!closed_.load(std::memory_order_acquire)) {
+  if (impl_ != nullptr && !impl_->closed.load(std::memory_order_acquire)) {
     (void)Close();
   }
 }
 
 std::unique_ptr<Session> Database::CreateSession() {
-  return std::make_unique<Session>(*this);
+  return std::make_unique<Session>(impl_);
 }
 
 Result<std::unique_ptr<Database>> Database::Create(const std::filesystem::path& db_path,
@@ -262,23 +305,55 @@ Result<std::vector<ExecutionResult>> Database::ExecuteScript(std::string_view sq
   return default_session_->ExecuteScript(sql);
 }
 
+bool Database::IsClosed() const noexcept {
+  return impl_->closed.load(std::memory_order_acquire);
+}
+bool Database::IsFailedClosed() const noexcept {
+  return impl_->failed_closed.load(std::memory_order_acquire);
+}
+StorageEngine& Database::Engine() noexcept { return *impl_->engine; }
+const StorageEngine& Database::Engine() const noexcept { return *impl_->engine; }
+TransactionManager& Database::TxnManager() noexcept { return *impl_->txn_mgr; }
+const TransactionManager& Database::TxnManager() const noexcept { return *impl_->txn_mgr; }
+VersionStore& Database::Versions() noexcept { return *impl_->version_store; }
+const VersionStore& Database::Versions() const noexcept { return *impl_->version_store; }
+LockManager& Database::Locks() noexcept { return *impl_->lock_mgr; }
+const LockManager& Database::Locks() const noexcept { return *impl_->lock_mgr; }
+
+Status Database::CommitTransaction(const std::shared_ptr<TransactionContext>& txn) {
+  return impl_->CommitTransaction(txn);
+}
+Status Database::AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
+                                  std::string_view reason) {
+  return impl_->AbortTransaction(txn, reason);
+}
+std::size_t Database::ReclaimObsoleteVersions() {
+  return impl_->ReclaimObsoleteVersions();
+}
+DatabaseStats Database::GetStats() const { return impl_->GetStats(); }
+
 Status Database::Flush() {
-  if (closed_.load(std::memory_order_acquire)) {
+  if (impl_->closed.load(std::memory_order_acquire)) {
     return Status::Err(ErrorCode::kInvalidArgument, "Database is closed");
   }
-  return engine_->Flush();
+  return impl_->engine->Flush();
 }
 
 Status Database::Close() {
-  if (closed_.exchange(true, std::memory_order_acq_rel)) {
+  if (impl_->closed.exchange(true, std::memory_order_acq_rel)) {
     return Status::Ok();
   }
-  (void)txn_mgr_->AbortAllActive("database closing");
-  return engine_->Close();
+  impl_->lock_mgr->CancelAll();
+  std::unique_lock<std::shared_mutex> ddl_lock(impl_->ddl_mutex);
+  (void)impl_->txn_mgr->AbortAllActive("database closing");
+  return impl_->engine->Close();
 }
 
-Result<ExecutionResult> Database::ExecuteStatementInTxn(
+Result<ExecutionResult> detail::DatabaseImpl::ExecuteStatementInTxn(
     const BoundStatement& stmt, const std::shared_ptr<TransactionContext>& txn) {
+  auto* engine_ = engine.get();
+  auto* version_store_ = version_store.get();
+  auto* lock_mgr_ = lock_mgr.get();
   if (const auto* ct = std::get_if<BoundCreateTable>(&stmt.node)) {
     if (ct->if_not_exists && engine_->GetCatalog().GetTable(ct->table_name).ok()) {
       return ExecutionResult{{}, {}, 0, "Table already exists", {}};
@@ -495,11 +570,19 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
   }
 
   if (const auto* sel = std::get_if<BoundSelect>(&stmt.node)) {
-    const bool allow_idx = CanUseCurrentIndexes(*sel, txn.get());
+    std::shared_lock<std::shared_mutex> idx_lk(index_read_mutex, std::defer_lock);
+    bool allow_idx = CanUseCurrentIndexes(*sel, txn.get());
+    if (allow_idx) {
+      idx_lk.lock();
+      allow_idx = CanUseCurrentIndexes(*sel, txn.get());
+      if (!allow_idx) {
+        idx_lk.unlock();
+      }
+    }
     auto plan_res = BuildQueryPlan(*sel, *engine_, true, allow_idx);
     if (!plan_res.ok()) return plan_res.error();
 
-    ExecutionContext ctx{*engine_, QueryLimits{}, false, version_store_.get(), txn.get()};
+    ExecutionContext ctx{*engine_, QueryLimits{}, false, version_store_, txn.get()};
     auto op_res = BuildPhysicalOperators(plan_res.value().physical_root, ctx);
     if (!op_res.ok()) return op_res.error();
 
@@ -531,7 +614,15 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
       return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument,
                                           "EXPLAIN currently supports SELECT statements only");
     }
-    const bool allow_idx = CanUseCurrentIndexes(*inner_sel, txn.get());
+    std::shared_lock<std::shared_mutex> idx_lk(index_read_mutex, std::defer_lock);
+    bool allow_idx = CanUseCurrentIndexes(*inner_sel, txn.get());
+    if (allow_idx) {
+      idx_lk.lock();
+      allow_idx = CanUseCurrentIndexes(*inner_sel, txn.get());
+      if (!allow_idx) {
+        idx_lk.unlock();
+      }
+    }
     auto plan_res = BuildQueryPlan(*inner_sel, *engine_, true, allow_idx);
     if (!plan_res.ok()) return plan_res.error();
 
@@ -541,7 +632,7 @@ Result<ExecutionResult> Database::ExecuteStatementInTxn(
           {"QUERY PLAN"}, {{Value::Varchar(text)}}, 0, {}, std::move(text)};
     }
 
-    ExecutionContext ctx{*engine_, QueryLimits{}, true, version_store_.get(), txn.get()};
+    ExecutionContext ctx{*engine_, QueryLimits{}, true, version_store_, txn.get()};
     auto op_res = BuildPhysicalOperators(plan_res.value().physical_root, ctx);
     if (!op_res.ok()) return op_res.error();
     OperatorPtr root = std::move(op_res.value());

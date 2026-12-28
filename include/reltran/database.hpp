@@ -43,12 +43,17 @@ struct DatabaseStats {
   Timestamp oldest_active_snapshot{kInvalidTimestamp};
 };
 
-/// Independent SQL session sharing a Database instance and TransactionManager.
+namespace detail {
+struct DatabaseImpl;
+}  // namespace detail
+
+/// Independent SQL session sharing a Database instance via weak lifetime tracking.
 /// Preserves explicit transaction state across statements and aborts any active
-/// transaction on destruction.
+/// transaction on destruction if the Database is still open.
 class Session {
  public:
-  explicit Session(Database& db) noexcept : db_(&db) {}
+  explicit Session(std::weak_ptr<detail::DatabaseImpl> impl) noexcept
+      : impl_(std::move(impl)) {}
   ~Session();
 
   Session(const Session&) = delete;
@@ -63,15 +68,15 @@ class Session {
   }
 
  private:
-  [[nodiscard]] Result<ExecutionResult> ExecuteBound(const BoundStatement& stmt);
+  [[nodiscard]] Result<ExecutionResult> ExecuteBound(const BoundStatement& stmt,
+                                                     detail::DatabaseImpl& db);
 
-  Database* db_;
+  std::weak_ptr<detail::DatabaseImpl> impl_;
   std::shared_ptr<TransactionContext> active_txn_;
 };
 
-/// Shared SQL database instance owning StorageEngine and TransactionManager.
-/// Supports multiple concurrent Session objects with autocommit, explicit
-/// BEGIN/COMMIT/ROLLBACK transactions, and serialized DDL guards.
+/// Shared SQL database instance owning StorageEngine, TransactionManager,
+/// VersionStore, and LockManager. Supports multiple concurrent Session objects.
 class Database {
  public:
   [[nodiscard]] static Result<std::unique_ptr<Database>> Create(
@@ -93,20 +98,16 @@ class Database {
   Status Flush();
   Status Close();
 
-  [[nodiscard]] bool IsClosed() const noexcept {
-    return closed_.load(std::memory_order_acquire);
-  }
-  [[nodiscard]] bool IsFailedClosed() const noexcept {
-    return failed_closed_.load(std::memory_order_acquire);
-  }
-  [[nodiscard]] StorageEngine& Engine() noexcept { return *engine_; }
-  [[nodiscard]] const StorageEngine& Engine() const noexcept { return *engine_; }
-  [[nodiscard]] TransactionManager& TxnManager() noexcept { return *txn_mgr_; }
-  [[nodiscard]] const TransactionManager& TxnManager() const noexcept { return *txn_mgr_; }
-  [[nodiscard]] VersionStore& Versions() noexcept { return *version_store_; }
-  [[nodiscard]] const VersionStore& Versions() const noexcept { return *version_store_; }
-  [[nodiscard]] LockManager& Locks() noexcept { return *lock_mgr_; }
-  [[nodiscard]] const LockManager& Locks() const noexcept { return *lock_mgr_; }
+  [[nodiscard]] bool IsClosed() const noexcept;
+  [[nodiscard]] bool IsFailedClosed() const noexcept;
+  [[nodiscard]] StorageEngine& Engine() noexcept;
+  [[nodiscard]] const StorageEngine& Engine() const noexcept;
+  [[nodiscard]] TransactionManager& TxnManager() noexcept;
+  [[nodiscard]] const TransactionManager& TxnManager() const noexcept;
+  [[nodiscard]] VersionStore& Versions() noexcept;
+  [[nodiscard]] const VersionStore& Versions() const noexcept;
+  [[nodiscard]] LockManager& Locks() noexcept;
+  [[nodiscard]] const LockManager& Locks() const noexcept;
 
   Status CommitTransaction(const std::shared_ptr<TransactionContext>& txn);
   Status AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
@@ -116,23 +117,10 @@ class Database {
   [[nodiscard]] DatabaseStats GetStats() const;
 
  private:
-  friend class Session;
-
   explicit Database(std::unique_ptr<StorageEngine> engine);
 
-  [[nodiscard]] bool CanUseCurrentIndexes(const BoundSelect& sel,
-                                          const TransactionContext* txn) const;
-  [[nodiscard]] Result<ExecutionResult> ExecuteStatementInTxn(
-      const BoundStatement& stmt, const std::shared_ptr<TransactionContext>& txn);
-
-  std::unique_ptr<StorageEngine> engine_;
-  std::unique_ptr<TransactionManager> txn_mgr_;
-  std::unique_ptr<VersionStore> version_store_;
-  std::unique_ptr<LockManager> lock_mgr_;
+  std::shared_ptr<detail::DatabaseImpl> impl_;
   std::unique_ptr<Session> default_session_;
-  mutable std::shared_mutex ddl_mutex_;
-  std::atomic<bool> closed_{false};
-  std::atomic<bool> failed_closed_{false};
 };
 
 }  // namespace reltran::sql
