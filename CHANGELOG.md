@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P5-M5)
+- Implemented quiesced/checkpointed `BackupManager` (`backup.hpp`, `backup.cpp`), `Database::Backup()`, and `Database::Restore()` with CRC32C-verified `backup.manifest`, atomic temporary-directory staging, path-traversal/symlink rejection, and existing-destination protection.
+- Added CLI `--backup`, `--restore`, and interactive `.backup` commands in `src/main.cpp`, plus `tests/backup_restore_test.cpp`.
+
 ### Added (P5-M4)
 - Implemented idempotent `RecoveryManager` (`recovery_manager.hpp`, `recovery_manager.cpp`) running automatically on `StorageEngine::Open` / `Database::Open`: validates DB/WAL identity, handles incomplete WAL tails, replays REDOs for committed transactions in forward LSN order, undoes uncommitted physical changes in reverse LSN order, verifies heap/B+ tree structural integrity, and resets WAL cleanly.
 - Added POSIX `flock(LOCK_EX | LOCK_NB)` exclusive database ownership in `FileHandle::TryLockExclusive()` and `DiskManager::Create`/`Open`.

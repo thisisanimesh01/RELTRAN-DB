@@ -100,11 +100,14 @@ void PrintHelp() {
             << "  -h, --help          Show this help message\n"
             << "  -v, --version       Show version information\n"
             << "  -c, --command SQL   Execute SQL command(s) and exit\n"
-            << "  -f, --file PATH     Execute SQL file and exit\n\n"
+            << "  -f, --file PATH     Execute SQL file and exit\n"
+            << "  --backup DB DIR     Create a consistent backup of DB into DIR\n"
+            << "  --restore DIR DEST  Restore backup from DIR to DEST database\n\n"
             << "Interactive commands:\n"
             << "  .help               Show interactive commands\n"
             << "  .tables             List tables in the database\n"
             << "  .flush              Flush dirty pages to disk\n"
+            << "  .backup DIR         Backup open database to DIR\n"
             << "  .version            Show RelTran-DB version\n"
             << "  .exit / .quit       Flush, close, and exit\n";
 }
@@ -155,6 +158,33 @@ int main(int argc, char* argv[]) {
     if ((arg == "-f" || arg == "--file") && i + 1 < argc) {
       file_path = argv[++i];
       continue;
+    }
+    if (arg == "--backup" && i + 2 < argc) {
+      const std::filesystem::path src_db = argv[++i];
+      const std::filesystem::path dst_dir = argv[++i];
+      auto db_r = reltran::sql::Database::Open(src_db);
+      if (!db_r.ok()) {
+        std::cerr << "Backup open failed: " << db_r.error().message() << '\n';
+        return 1;
+      }
+      if (const auto bs = db_r.value()->Backup(dst_dir); !bs.ok()) {
+        std::cerr << "Backup failed: " << bs.error().message() << '\n';
+        (void)db_r.value()->Close();
+        return 1;
+      }
+      (void)db_r.value()->Close();
+      std::cout << "Backup created at " << dst_dir << '\n';
+      return 0;
+    }
+    if (arg == "--restore" && i + 2 < argc) {
+      const std::filesystem::path src_dir = argv[++i];
+      const std::filesystem::path dst_db = argv[++i];
+      if (const auto rs = reltran::sql::Database::Restore(src_dir, dst_db); !rs.ok()) {
+        std::cerr << "Restore failed: " << rs.error().message() << '\n';
+        return 1;
+      }
+      std::cout << "Database restored to " << dst_db << '\n';
+      return 0;
     }
     if (!arg.empty() && arg[0] != '-' && !has_db_arg) {
       db_path = std::string(arg);
@@ -223,6 +253,15 @@ int main(int argc, char* argv[]) {
             std::cerr << "Flush failed: " << s.error().message() << '\n';
           } else {
             std::cout << "Flushed.\n";
+          }
+          continue;
+        }
+        if (trimmed.rfind(".backup ", 0) == 0) {
+          const std::string dir = Trim(trimmed.substr(8));
+          if (const auto s = db.Backup(dir); !s.ok()) {
+            std::cerr << "Backup failed: " << s.error().message() << '\n';
+          } else {
+            std::cout << "Backup created at " << dir << '\n';
           }
           continue;
         }

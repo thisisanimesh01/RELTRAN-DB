@@ -98,6 +98,9 @@ class Database {
   Status Flush();
   Status Checkpoint();
   void SetAutoCheckpointThreshold(std::size_t wal_bytes) noexcept;
+  Status Backup(const std::filesystem::path& backup_dir);
+  static Status Restore(const std::filesystem::path& backup_dir,
+                        const std::filesystem::path& dest_db_path);
   Status Close();
 
   [[nodiscard]] bool IsClosed() const noexcept;
