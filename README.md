@@ -4,6 +4,11 @@
 
 ## Implemented Features
 
+- **Transactions, MVCC & Concurrency Control (Phase 4)**:
+  - `TransactionManager` (`BEGIN [TRANSACTION]`, `COMMIT`, `ROLLBACK`, autocommit) and multi-session shared `Database` (`Session`).
+  - `VersionStore` with stable logical `RowId`s, MVCC `RowVersion` chains, snapshot isolation, read-your-own-writes, snapshot-safe index fallback, and periodic/explicit garbage collection (`ReclaimObsoleteVersions`).
+  - `LockManager` (shared/exclusive row & index-key locks, bounded wait, cancellation, wait-for graph deadlock detection) and first-committer-wins write-write conflict detection.
+  - Per-frame `ReadPageGuard`/`WritePageGuard` latches in `BufferPoolManager`, plus thread-safe `PageManager` and `Catalog`.
 - **EXPLAIN, SQL CLI & Differential Validation (P3-M7)**:
   - `EXPLAIN` and `EXPLAIN ANALYZE` for `SELECT` queries showing physical operators, estimated rows/cost, actual rows, and timings.
   - Local SQL CLI (`reltran`) supporting interactive REPL, batch `-f`/`-c` execution, formatted tables, `NULL` display, and dot-commands.

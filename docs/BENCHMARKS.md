@@ -20,3 +20,24 @@
 | `BufferPool HotHit` | 100,000 page fetches | 0.00s | 25,823,111.68 fetches/s |
 | `SQL IndexPointLookup` | 500 `SELECT` PK point lookups (1,000-row table) | 0.01s | 86,582.59 q/s |
 | `SQL HashJoin+GroupBy` | 50 `INNER JOIN` + `GROUP BY` + `ORDER BY` queries (1,000 × 10 rows) | 0.01s | 3,666.92 q/s |
+
+## Concurrency Benchmarks (Phase 4 Release Build)
+
+Executable: `./build/release/reltran_concurrency_bench` (1,000-row `bench_kv` table, Snapshot Isolation, in-memory MVCC, no WAL).
+
+| Workload | Threads | Committed | Conflicts | Throughput (tps) | p50 | p95 | p99 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `ReadOnly` | 1 | 500 | 0 | 64,479.0 | 12.7us | 34.5us | 59.9us |
+| `ReadOnly` | 2 | 1000 | 0 | 70,913.4 | 21.6us | 50.5us | 132.2us |
+| `ReadOnly` | 4 | 2000 | 0 | 50,813.2 | 51.4us | 204.5us | 492.4us |
+| `ReadOnly` | 8 | 4000 | 0 | 50,413.4 | 147.0us | 309.4us | 394.5us |
+| `DisjointWrite` | 1 | 250 | 0 | 8,259.1 | 92.0us | 228.3us | 895.4us |
+| `DisjointWrite` | 2 | 500 | 0 | 15,832.3 | 119.2us | 171.9us | 252.5us |
+| `DisjointWrite` | 4 | 1000 | 0 | 16,252.3 | 225.5us | 305.7us | 445.1us |
+| `DisjointWrite` | 8 | 2000 | 0 | 14,038.9 | 496.2us | 1026.8us | 2056.1us |
+| `Mixed80R/20W` | 1 | 400 | 0 | 33,806.4 | 13.7us | 99.8us | 110.1us |
+| `Mixed80R/20W` | 2 | 800 | 0 | 42,052.8 | 26.4us | 132.0us | 159.7us |
+| `Mixed80R/20W` | 4 | 1600 | 0 | 43,927.6 | 70.2us | 212.2us | 291.2us |
+| `Mixed80R/20W` | 8 | 3200 | 0 | 41,346.5 | 145.4us | 506.0us | 775.5us |
+
+- `VersionReclamation`: reclaimed 4,990 obsolete versions in 391.1us (1,000 current versions remaining).

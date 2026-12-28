@@ -4,6 +4,12 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P4-M7)
+- Periodic and explicit MVCC garbage collection (`Database::ReclaimObsoleteVersions()`) and unified `DatabaseStats` (`GetStats()`) reporting active/committed/aborted transactions, write conflicts, deadlocks, lock waits, current/reclaimed versions, and oldest active snapshot.
+- Added `RELTRAN_ENABLE_TSAN` CMake option, `tsan` preset in `CMakePresets.json`, and `Linux TSan` job in `.github/workflows/ci.yml`.
+- Added snapshot-preservation GC tests and seeded 4-thread reference-model stress tests in `tests/version_reclamation_test.cpp`.
+- Added `docs/TRANSACTIONS.md` and `docs/CONCURRENCY.md`, and updated `README.md`, `docs/ROADMAP.md`, and `docs/BENCHMARKS.md`.
+
 ### Added (P4-M6)
 - Multi-threaded concurrent reader/writer tests (`tests/concurrent_execution_test.cpp`) covering the `accounts` demo, partitioned writers alongside a long-lived snapshot reader, and 8-worker mixed read/write balance transfer invariants.
 - Multi-threaded concurrency benchmark (`benchmarks/concurrency_bench.cpp`, target `reltran_concurrency_bench`) measuring throughput and p50/p95/p99 latency across 1, 2, 4, and 8 worker threads.

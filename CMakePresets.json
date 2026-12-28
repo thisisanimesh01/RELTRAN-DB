@@ -29,6 +29,16 @@
         "RELTRAN_ENABLE_ASAN": "ON",
         "RELTRAN_ENABLE_UBSAN": "ON"
       }
+    },
+    {
+      "name": "tsan",
+      "displayName": "Debug TSan (Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/tsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "RELTRAN_ENABLE_TSAN": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -43,6 +53,10 @@
     {
       "name": "asan-ubsan",
       "configurePreset": "asan-ubsan"
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan"
     }
   ],
   "testPresets": [
@@ -63,6 +77,13 @@
     {
       "name": "asan-ubsan",
       "configurePreset": "asan-ubsan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
       "output": {
         "outputOnFailure": true
       }
