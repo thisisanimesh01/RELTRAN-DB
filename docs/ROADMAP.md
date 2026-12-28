@@ -36,8 +36,8 @@ Seven phases, 47 milestones.
 - [x] **P4-M7**: Version reclamation and stress testing
 
 ## Phase 5: Durability, Recovery and Reliability
-- [ ] **P5-M1**: Write-ahead logging
-- [ ] **P5-M2**: Durable commit ordering
+- [x] **P5-M1**: Write-ahead logging
+- [ ] **P5-M2**: Durable commit ordering *(in progress)*
 - [ ] **P5-M3**: Checkpointing
 - [ ] **P5-M4**: Crash recovery
 - [ ] **P5-M5**: Backup and restoration

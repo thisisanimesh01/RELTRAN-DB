@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P5-M1)
+- Persistent Write-Ahead Logging (WAL) subsystem (`wal.hpp`, `wal.cpp`) with `WalHeader`, `WalRecord`, `WalWriter`, `WalReader`, and `WalManager` supporting monotonic LSNs, CRC32C checksums, little-endian serialization, database identity validation, and incomplete-tail vs. mid-log corruption detection.
+- Documented binary WAL layout in `docs/WAL_FORMAT.md` and added WAL tests in `tests/wal_test.cpp`.
+
 ### Added (P4-M7)
 - Periodic and explicit MVCC garbage collection (`Database::ReclaimObsoleteVersions()`) and unified `DatabaseStats` (`GetStats()`) reporting active/committed/aborted transactions, write conflicts, deadlocks, lock waits, current/reclaimed versions, and oldest active snapshot.
 - Added `RELTRAN_ENABLE_TSAN` CMake option, `tsan` preset in `CMakePresets.json`, and `Linux TSan` job in `.github/workflows/ci.yml`.
