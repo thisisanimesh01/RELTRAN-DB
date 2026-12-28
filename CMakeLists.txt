@@ -131,6 +131,14 @@ if(RELTRAN_BUILD_BENCHMARKS)
     PRIVATE
       reltran_core
   )
+
+  add_executable(reltran_durability_bench
+    benchmarks/durability_bench.cpp
+  )
+  target_link_libraries(reltran_durability_bench
+    PRIVATE
+      reltran_core
+  )
 endif()
 
 if(RELTRAN_BUILD_TESTS)
@@ -147,6 +155,7 @@ if(RELTRAN_BUILD_TESTS)
   include(GoogleTest)
 
   add_executable(reltran_tests
+    tests/acid_validation_test.cpp
     tests/backup_restore_test.cpp
     tests/btree_index_test.cpp
     tests/buffer_pool_test.cpp

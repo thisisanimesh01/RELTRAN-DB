@@ -343,7 +343,10 @@ Result<std::unique_ptr<WalManager>> WalManager::Open(const std::filesystem::path
   }
 
   const Lsn max_lsn =
-      scan.value().records.empty() ? Lsn(0) : scan.value().records.back().lsn;
+      scan.value().records.empty()
+          ? scan.value().header.checkpoint_lsn
+          : Lsn(std::max(scan.value().header.checkpoint_lsn.value(),
+                         scan.value().records.back().lsn.value()));
   return std::unique_ptr<WalManager>(
       new WalManager(std::move(writer.value()), scan.value().header, Lsn(max_lsn.value() + 1), max_lsn));
 }

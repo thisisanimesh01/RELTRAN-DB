@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P5-M7)
+- Added `benchmarks/durability_bench.cpp` (`reltran_durability_bench`) measuring durable commit throughput/latency (1, 2, 4, 8 threads), WAL bytes/txn, checkpoint, backup, restore, and crash recovery latency.
+- Added end-to-end ACID, `fork()` crash recovery, checkpoint, and backup/restore validation in `tests/acid_validation_test.cpp`.
+- Added `docs/RECOVERY.md` and `docs/BACKUP_RESTORE.md`, and updated `README.md`, `docs/ROADMAP.md`, and `docs/BENCHMARKS.md`.
+
 ### Added (P5-M6)
 - Added deterministic fault injection and corruption detection test suite (`tests/fault_injection_test.cpp`) covering torn writes, corrupted page/free-list/index headers, mid-log WAL corruption, `WalManager::FaultPoint` I/O hooks, interrupted backup staging, and a multi-table/multi-index child-process crash matrix validated against a reference model.
 

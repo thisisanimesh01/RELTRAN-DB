@@ -41,3 +41,19 @@ Executable: `./build/release/reltran_concurrency_bench` (1,000-row `bench_kv` ta
 | `Mixed80R/20W` | 8 | 3200 | 0 | 41,346.5 | 145.4us | 506.0us | 775.5us |
 
 - `VersionReclamation`: reclaimed 4,990 obsolete versions in 391.1us (1,000 current versions remaining).
+
+## Durability & Recovery Benchmarks (Phase 5 Release Build)
+
+Executable: `./build/release/reltran_durability_bench` (macOS `F_FULLFSYNC` per durable commit, Apple Silicon M1).
+
+| Workload | Threads | Txns | Throughput | p50 | p95 | p99 | WAL Bytes/Txn |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `DurableCommit` | 1 | 25 | 116.18 txns/s | 8.90ms | 10.51ms | 10.99ms | 16,648 |
+| `DurableCommit` | 2 | 50 | 127.89 txns/s | 15.06ms | 18.96ms | 21.05ms | 16,648 |
+| `DurableCommit` | 4 | 100 | 128.70 txns/s | 30.17ms | 46.91ms | 51.93ms | 16,648 |
+| `DurableCommit` | 8 | 200 | 121.09 txns/s | 58.08ms | 127.96ms | 158.79ms | 16,648 |
+
+- `Checkpoint` (after 25 txns): 24.893 ms
+- `Backup`: 31.066 ms
+- `Restore`: 18.458 ms
+- `Recovery+Open` (50 txns in WAL): 23.693 ms
