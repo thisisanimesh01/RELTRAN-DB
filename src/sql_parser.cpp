@@ -157,6 +157,9 @@ class Parser {
       (void)Match(TokenType::kTransaction);
       return MakeStmt(loc, RollbackStmt{});
     }
+    if (Match(TokenType::kCheckpoint)) {
+      return MakeStmt(loc, CheckpointStmt{});
+    }
 
     return SyntaxError(loc, std::string("unexpected token '") + Current().text + "'");
   }

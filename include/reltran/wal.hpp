@@ -125,6 +125,7 @@ class WalManager {
     kAfterWalSyncBeforeData,
     kDuringDataWrite,
     kBeforeCheckpointSync,
+    kBeforeCheckpointRotate,
   };
   using FaultHook = std::function<Status(FaultPoint)>;
 
@@ -142,6 +143,8 @@ class WalManager {
   Status Sync();
   Status SetCheckpointLsn(Lsn checkpoint_lsn);
   Status ResetForCheckpoint(Lsn new_checkpoint_lsn);
+  /// Appends a kCheckpoint record, syncs WAL, and atomically rotates the WAL file.
+  [[nodiscard]] Result<Lsn> CheckpointAndRotate(std::uint32_t db_num_pages);
   Status Close();
 
   // Transaction-scoped physical logging helpers
@@ -186,6 +189,9 @@ class WalManager {
     return header_.checkpoint_lsn;
   }
   [[nodiscard]] const std::filesystem::path& Path() const noexcept { return writer_.Path(); }
+  [[nodiscard]] std::uint64_t FileSizeBytes() const noexcept {
+    return file_size_bytes_.load(std::memory_order_acquire);
+  }
 
  private:
   WalManager(WalWriter writer, WalHeader header, Lsn next_lsn, Lsn durable_lsn)
@@ -193,7 +199,8 @@ class WalManager {
         header_(header),
         next_lsn_(next_lsn.value()),
         flushed_lsn_(durable_lsn.value()),
-        durable_lsn_(durable_lsn.value()) {}
+        durable_lsn_(durable_lsn.value()),
+        file_size_bytes_(writer_.WriteOffset()) {}
 
   mutable std::mutex mutex_;
   WalWriter writer_;
@@ -201,6 +208,7 @@ class WalManager {
   std::atomic<std::uint64_t> next_lsn_{1};
   std::atomic<std::uint64_t> flushed_lsn_{0};
   std::atomic<std::uint64_t> durable_lsn_{0};
+  std::atomic<std::uint64_t> file_size_bytes_{kWalHeaderSize};
   std::atomic<std::uint64_t> active_txn_id_{0};
   Lsn active_prev_lsn_{Lsn(0)};
   std::unordered_set<std::uint32_t> undo_logged_pages_;

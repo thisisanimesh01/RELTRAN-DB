@@ -190,6 +190,7 @@ struct ExplainStmt {
 struct BeginStmt {};
 struct CommitStmt {};
 struct RollbackStmt {};
+struct CheckpointStmt {};
 
 struct Statement {
   using Node = std::variant<CreateTableStmt,
@@ -203,7 +204,8 @@ struct Statement {
                             ExplainStmt,
                             BeginStmt,
                             CommitStmt,
-                            RollbackStmt>;
+                            RollbackStmt,
+                            CheckpointStmt>;
   SourceLocation loc;
   Node node;
 };

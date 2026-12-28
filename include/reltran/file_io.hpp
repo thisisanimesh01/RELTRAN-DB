@@ -53,6 +53,9 @@ class FileHandle {
   /// Resizes the file to new_size bytes.
   Status Truncate(std::uint64_t new_size);
 
+  /// Synchronizes the parent directory of file_path where supported by the OS/filesystem.
+  static Status SyncParentDirectory(const std::filesystem::path& file_path);
+
  private:
   FileHandle(int fd, bool read_only) noexcept : fd_(fd), read_only_(read_only) {}
 

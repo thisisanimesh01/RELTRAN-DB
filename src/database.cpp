@@ -22,6 +22,8 @@ struct DatabaseImpl {
   Status CommitTransaction(const std::shared_ptr<TransactionContext>& txn);
   Status AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
                           std::string_view reason = {});
+  Status Checkpoint();
+  void MaybeAutoCheckpoint();
   [[nodiscard]] bool CanUseCurrentIndexes(const BoundSelect& sel,
                                           const TransactionContext* txn) const;
   std::size_t ReclaimObsoleteVersions();
@@ -38,6 +40,7 @@ struct DatabaseImpl {
   std::atomic<bool> closed{false};
   std::atomic<bool> failed_closed{false};
   std::atomic<std::uint64_t> ddl_wal_seq{1};
+  std::atomic<std::size_t> auto_checkpoint_bytes{4ULL * 1024ULL * 1024ULL};
 };
 }  // namespace detail
 
@@ -109,6 +112,18 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt,
     return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument, "Database is closed");
   }
 
+  if (std::holds_alternative<BoundCheckpoint>(stmt.node)) {
+    if (active_txn_ != nullptr) {
+      return Result<ExecutionResult>::Err(
+          ErrorCode::kInvalidArgument,
+          "CHECKPOINT cannot be executed inside an active transaction");
+    }
+    if (const Status cs = db.Checkpoint(); !cs.ok()) {
+      return cs.error();
+    }
+    return ExecutionResult{{}, {}, 0, "Checkpoint completed", {}};
+  }
+
   if (std::holds_alternative<BoundBegin>(stmt.node)) {
     if (active_txn_ != nullptr) {
       return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument,
@@ -131,6 +146,7 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt,
       (void)db.AbortTransaction(txn, s.error().message());
       return s.error();
     }
+    db.MaybeAutoCheckpoint();
     return ExecutionResult{{}, {}, 0, "Transaction committed", {}};
   }
 
@@ -228,6 +244,8 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt,
     (void)db.AbortTransaction(txn, cs.error().message());
     return cs.error();
   }
+  ddl_lock.unlock();
+  db.MaybeAutoCheckpoint();
   return res;
 }
 
@@ -296,6 +314,50 @@ DatabaseStats detail::DatabaseImpl::GetStats() const {
   out.reclaimed_version_count = vstats.reclaimed_versions;
   out.oldest_active_snapshot = tstats.oldest_active_snapshot;
   return out;
+}
+
+Status detail::DatabaseImpl::Checkpoint() {
+  std::unique_lock<std::shared_mutex> ddl_lock(ddl_mutex);
+  std::unique_lock<std::shared_mutex> idx_lk(index_read_mutex);
+  if (closed.load(std::memory_order_acquire)) {
+    return Status::Err(ErrorCode::kInvalidArgument, "Database is closed");
+  }
+  if (failed_closed.load(std::memory_order_acquire)) {
+    return Status::Err(ErrorCode::kIoError,
+                       "Database is in fail-closed mode; reopen to recover");
+  }
+  WalManager* wal = engine->Wal();
+  if (wal != nullptr) {
+    if (const Status fs = wal->CheckFault(WalManager::FaultPoint::kBeforeCheckpointSync);
+        !fs.ok()) {
+      return fs;
+    }
+  }
+  if (const Status fs = engine->Flush(); !fs.ok()) {
+    return fs;
+  }
+  if (const Status ds = engine->PageMgr().Disk().Sync(); !ds.ok()) {
+    return ds;
+  }
+  if (wal != nullptr) {
+    const auto ckpt_res = wal->CheckpointAndRotate(engine->PageMgr().Disk().NumPages());
+    if (!ckpt_res.ok()) {
+      return Status(ckpt_res.error());
+    }
+  }
+  return Status::Ok();
+}
+
+void detail::DatabaseImpl::MaybeAutoCheckpoint() {
+  const std::size_t threshold = auto_checkpoint_bytes.load(std::memory_order_acquire);
+  if (threshold == 0 || closed.load(std::memory_order_acquire) ||
+      failed_closed.load(std::memory_order_acquire)) {
+    return;
+  }
+  WalManager* wal = engine->Wal();
+  if (wal != nullptr && wal->FileSizeBytes() >= threshold) {
+    (void)Checkpoint();
+  }
 }
 
 Status detail::DatabaseImpl::AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
@@ -395,6 +457,12 @@ Status Database::Flush() {
     return Status::Err(ErrorCode::kInvalidArgument, "Database is closed");
   }
   return impl_->engine->Flush();
+}
+
+Status Database::Checkpoint() { return impl_->Checkpoint(); }
+
+void Database::SetAutoCheckpointThreshold(std::size_t wal_bytes) noexcept {
+  impl_->auto_checkpoint_bytes.store(wal_bytes, std::memory_order_release);
 }
 
 Status Database::Close() {
