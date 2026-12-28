@@ -53,6 +53,9 @@ class FileHandle {
   /// Resizes the file to new_size bytes.
   Status Truncate(std::uint64_t new_size);
 
+  /// Acquires a non-blocking exclusive advisory lock (flock) on this open file.
+  Status TryLockExclusive();
+
   /// Synchronizes the parent directory of file_path where supported by the OS/filesystem.
   static Status SyncParentDirectory(const std::filesystem::path& file_path);
 

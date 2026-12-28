@@ -44,6 +44,9 @@ Result<DiskManager> DiskManager::Create(const std::filesystem::path& db_path,
   if (!file_res.ok()) {
     return file_res.error();
   }
+  if (const Status ls = file_res.value().TryLockExclusive(); !ls.ok()) {
+    return ls.error();
+  }
 
   DiskManager dm(db_path, std::move(file_res.value()), page_size, 0, GenerateDbIdentity());
   if (const Status s = dm.WriteFileHeader(true); !s.ok()) {
@@ -61,6 +64,9 @@ Result<DiskManager> DiskManager::Open(const std::filesystem::path& db_path) {
     return file_res.error();
   }
   FileHandle file = std::move(file_res.value());
+  if (const Status ls = file.TryLockExclusive(); !ls.ok()) {
+    return ls.error();
+  }
 
   const auto size_res = file.Size();
   if (!size_res.ok()) {

@@ -1,6 +1,7 @@
 #include "reltran/storage_engine.hpp"
 
 #include "reltran/disk_manager.hpp"
+#include "reltran/recovery_manager.hpp"
 
 #include <utility>
 #include <vector>
@@ -39,12 +40,16 @@ Result<std::unique_ptr<StorageEngine>> StorageEngine::Open(
     std::size_t buffer_pool_pages) {
   auto dm = DiskManager::Open(db_path);
   if (!dm.ok()) return dm.error();
+  std::filesystem::path wal_path = db_path;
+  wal_path += ".wal";
+  if (std::filesystem::exists(wal_path)) {
+    auto rec_res = RecoveryManager::Recover(dm.value(), wal_path);
+    if (!rec_res.ok()) return rec_res.error();
+  }
   auto pm_res = PageManager::Initialize(std::move(dm.value()));
   if (!pm_res.ok()) return pm_res.error();
 
   auto pm = std::make_unique<PageManager>(std::move(pm_res.value()));
-  std::filesystem::path wal_path = db_path;
-  wal_path += ".wal";
   auto wal_res = std::filesystem::exists(wal_path)
                      ? WalManager::Open(wal_path, pm->Disk().DbIdentity())
                      : WalManager::Create(wal_path, pm->Disk().DbIdentity(), true);
@@ -57,6 +62,9 @@ Result<std::unique_ptr<StorageEngine>> StorageEngine::Open(
   auto cat_res = Catalog::Initialize(*bpm);
   if (!cat_res.ok()) return cat_res.error();
   auto cat = std::make_unique<Catalog>(std::move(cat_res.value()));
+  if (const Status vs = RecoveryManager::VerifyIntegrity(*bpm, *cat); !vs.ok()) {
+    return vs.error();
+  }
 
   return std::unique_ptr<StorageEngine>(
       new StorageEngine(std::move(pm), std::move(bpm), std::move(cat), std::move(wal)));

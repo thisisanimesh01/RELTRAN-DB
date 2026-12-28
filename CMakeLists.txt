@@ -77,6 +77,7 @@ add_library(reltran_core STATIC
   src/query_executor.cpp
   src/query_operators_ext.cpp
   src/query_planner.cpp
+  src/recovery_manager.cpp
   src/schema.cpp
   src/serialization.cpp
   src/slotted_page.cpp
@@ -150,6 +151,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/checkpoint_test.cpp
     tests/concurrent_execution_test.cpp
     tests/core_types_test.cpp
+    tests/crash_recovery_test.cpp
     tests/deadlock_rollback_test.cpp
     tests/disk_manager_test.cpp
     tests/durable_commit_test.cpp
