@@ -40,7 +40,10 @@ const std::unordered_map<std::string_view, TokenType>& KeywordMap() {
       {"IS", TokenType::kIs},             {"TRUE", TokenType::kTrue},
       {"FALSE", TokenType::kFalse},       {"IF", TokenType::kIf},
       {"EXISTS", TokenType::kExists},     {"EXPLAIN", TokenType::kExplain},
-      {"ANALYZE", TokenType::kAnalyze},   {"BOOLEAN", TokenType::kBoolean},
+      {"ANALYZE", TokenType::kAnalyze},   {"BEGIN", TokenType::kBegin},
+      {"TRANSACTION", TokenType::kTransaction},
+      {"COMMIT", TokenType::kCommit},     {"ROLLBACK", TokenType::kRollback},
+      {"BOOLEAN", TokenType::kBoolean},
       {"BOOL", TokenType::kBoolean},      {"INT", TokenType::kInt},
       {"INTEGER", TokenType::kInt},       {"INT32", TokenType::kInt},
       {"BIGINT", TokenType::kBigInt},     {"INT64", TokenType::kBigInt},
@@ -158,6 +161,14 @@ std::string_view TokenTypeName(TokenType type) noexcept {
       return "EXPLAIN";
     case TokenType::kAnalyze:
       return "ANALYZE";
+    case TokenType::kBegin:
+      return "BEGIN";
+    case TokenType::kTransaction:
+      return "TRANSACTION";
+    case TokenType::kCommit:
+      return "COMMIT";
+    case TokenType::kRollback:
+      return "ROLLBACK";
     case TokenType::kBoolean:
       return "BOOLEAN";
     case TokenType::kInt:

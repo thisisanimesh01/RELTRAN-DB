@@ -7,6 +7,8 @@
 #include "reltran/types.hpp"
 
 #include <cstdint>
+#include <memory>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -64,8 +66,11 @@ class Catalog {
         next_table_id_(next_table_id),
         next_index_id_(next_index_id),
         tables_heap_(std::move(tables_heap)),
-        indexes_heap_(std::move(indexes_heap)) {}
+        indexes_heap_(std::move(indexes_heap)),
+        mutex_(std::make_unique<std::shared_mutex>()) {}
 
+  [[nodiscard]] Result<TableMetadata> GetTableUnlocked(std::string_view name) const;
+  [[nodiscard]] Result<TableMetadata> GetTableUnlocked(TableId id) const;
   Status PersistHeader();
   Status LoadEntries();
 
@@ -89,6 +94,7 @@ class Catalog {
   std::unordered_map<std::string, std::uint32_t> table_ids_by_name_;
   std::unordered_map<std::uint32_t, IndexEntry> indexes_by_id_;
   std::unordered_map<std::string, std::uint32_t> index_ids_by_name_;
+  mutable std::unique_ptr<std::shared_mutex> mutex_;
 };
 
 }  // namespace reltran

@@ -6,6 +6,8 @@
 #include "reltran/types.hpp"
 
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -16,7 +18,8 @@ namespace reltran {
 /// PageId(0) is reserved as the Space Management Header + initial FSM chunk.
 class PageManager {
  public:
-  explicit PageManager(DiskManager disk) noexcept : disk_(std::move(disk)) {}
+  explicit PageManager(DiskManager disk) noexcept
+      : disk_(std::move(disk)), mutex_(std::make_unique<std::recursive_mutex>()) {}
 
   /// Initializes space management on a freshly created DiskManager (allocates PageId(0)).
   /// If the underlying DiskManager already has pages, loads existing space metadata.
@@ -37,18 +40,33 @@ class PageManager {
   /// Finds the first data page with at least needed_bytes of free space.
   [[nodiscard]] std::optional<PageId> FindPageWithSpace(std::uint16_t needed_bytes) const;
 
-  [[nodiscard]] PageId CatalogRootPage() const noexcept { return catalog_root_page_; }
+  [[nodiscard]] PageId CatalogRootPage() const noexcept {
+    std::lock_guard<std::recursive_mutex> lock(*mutex_);
+    return catalog_root_page_;
+  }
   Status SetCatalogRootPage(PageId root_page);
 
-  [[nodiscard]] std::uint32_t FreePageCount() const noexcept { return free_page_count_; }
-  [[nodiscard]] std::uint32_t TotalPages() const noexcept { return disk_.NumPages(); }
+  [[nodiscard]] std::uint32_t FreePageCount() const noexcept {
+    std::lock_guard<std::recursive_mutex> lock(*mutex_);
+    return free_page_count_;
+  }
+  [[nodiscard]] std::uint32_t TotalPages() const noexcept {
+    std::lock_guard<std::recursive_mutex> lock(*mutex_);
+    return disk_.NumPages();
+  }
   [[nodiscard]] std::uint32_t PageSize() const noexcept { return disk_.PageSize(); }
 
   [[nodiscard]] DiskManager& Disk() noexcept { return disk_; }
   [[nodiscard]] const DiskManager& Disk() const noexcept { return disk_; }
 
-  Status Sync() { return disk_.Sync(); }
-  Status Close() { return disk_.Close(); }
+  Status Sync() {
+    std::lock_guard<std::recursive_mutex> lock(*mutex_);
+    return disk_.Sync();
+  }
+  Status Close() {
+    std::lock_guard<std::recursive_mutex> lock(*mutex_);
+    return disk_.Close();
+  }
 
  private:
   Status LoadMetadata();
@@ -62,6 +80,7 @@ class PageManager {
   std::uint32_t free_page_count_{0};
   std::vector<PageId> fsm_pages_;
   std::vector<std::uint16_t> free_space_;
+  mutable std::unique_ptr<std::recursive_mutex> mutex_;
 };
 
 }  // namespace reltran

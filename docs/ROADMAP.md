@@ -27,8 +27,8 @@ Seven phases, 47 milestones.
 - [x] **P3-M7**: Explain plans and differential SQL tests
 
 ## Phase 4: Transactions and Concurrency Control
-- [ ] **P4-M1**: Transaction lifecycle
-- [ ] **P4-M2**: MVCC and version chains
+- [x] **P4-M1**: Transaction lifecycle
+- [ ] **P4-M2**: MVCC and version chains *(in progress)*
 - [ ] **P4-M3**: Snapshot isolation
 - [ ] **P4-M4**: Lock management and write conflicts
 - [ ] **P4-M5**: Deadlock detection and rollback

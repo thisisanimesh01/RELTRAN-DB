@@ -193,6 +193,7 @@ Status Catalog::LoadEntries() {
 }
 
 Result<TableMetadata> Catalog::CreateTable(std::string_view name, Schema schema) {
+  std::unique_lock<std::shared_mutex> lock(*mutex_);
   if (const Status s = ValidateIdentifier(name); !s.ok()) return s.error();
   if (const Status s = schema.Validate(); !s.ok()) return s.error();
   if (table_ids_by_name_.contains(std::string(name))) {
@@ -218,6 +219,7 @@ Result<TableMetadata> Catalog::CreateTable(std::string_view name, Schema schema)
 }
 
 Status Catalog::DropTable(std::string_view name) {
+  std::unique_lock<std::shared_mutex> lock(*mutex_);
   const auto it = table_ids_by_name_.find(std::string(name));
   if (it == table_ids_by_name_.end()) {
     return Status::Err(ErrorCode::kNotFound, "table not found");
@@ -239,15 +241,15 @@ Status Catalog::DropTable(std::string_view name) {
   return Status::Ok();
 }
 
-Result<TableMetadata> Catalog::GetTable(std::string_view name) const {
+Result<TableMetadata> Catalog::GetTableUnlocked(std::string_view name) const {
   const auto it = table_ids_by_name_.find(std::string(name));
   if (it == table_ids_by_name_.end()) {
     return Result<TableMetadata>::Err(ErrorCode::kNotFound, "table not found");
   }
-  return GetTable(TableId(it->second));
+  return GetTableUnlocked(TableId(it->second));
 }
 
-Result<TableMetadata> Catalog::GetTable(TableId id) const {
+Result<TableMetadata> Catalog::GetTableUnlocked(TableId id) const {
   const auto it = tables_by_id_.find(id.value());
   if (it == tables_by_id_.end()) {
     return Result<TableMetadata>::Err(ErrorCode::kNotFound, "table not found");
@@ -255,7 +257,18 @@ Result<TableMetadata> Catalog::GetTable(TableId id) const {
   return it->second.meta;
 }
 
+Result<TableMetadata> Catalog::GetTable(std::string_view name) const {
+  std::shared_lock<std::shared_mutex> lock(*mutex_);
+  return GetTableUnlocked(name);
+}
+
+Result<TableMetadata> Catalog::GetTable(TableId id) const {
+  std::shared_lock<std::shared_mutex> lock(*mutex_);
+  return GetTableUnlocked(id);
+}
+
 std::vector<TableMetadata> Catalog::ListTables() const {
+  std::shared_lock<std::shared_mutex> lock(*mutex_);
   std::vector<TableMetadata> out;
   out.reserve(tables_by_id_.size());
   for (const auto& [_, entry] : tables_by_id_) {
@@ -276,11 +289,12 @@ Result<IndexMetadata> Catalog::CreateIndex(std::string_view name,
                                            PageId root_page_id,
                                            bool unique,
                                            bool is_primary_key) {
+  std::unique_lock<std::shared_mutex> lock(*mutex_);
   if (const Status s = ValidateIdentifier(name); !s.ok()) return s.error();
   if (index_ids_by_name_.contains(std::string(name))) {
     return Result<IndexMetadata>::Err(ErrorCode::kAlreadyExists, "index already exists");
   }
-  const auto tmeta = GetTable(table_name);
+  const auto tmeta = GetTableUnlocked(table_name);
   if (!tmeta.ok()) return tmeta.error();
   if (!tmeta.value().schema.FindColumn(column_name).has_value()) {
     return Result<IndexMetadata>::Err(ErrorCode::kNotFound, "indexed column not found in table");
@@ -302,6 +316,7 @@ Result<IndexMetadata> Catalog::CreateIndex(std::string_view name,
 }
 
 Status Catalog::UpdateIndexRoot(IndexId id, PageId new_root_page_id) {
+  std::unique_lock<std::shared_mutex> lock(*mutex_);
   auto it = indexes_by_id_.find(id.value());
   if (it == indexes_by_id_.end()) {
     return Status::Err(ErrorCode::kNotFound, "index not found");
@@ -316,6 +331,7 @@ Status Catalog::UpdateIndexRoot(IndexId id, PageId new_root_page_id) {
 }
 
 Status Catalog::DropIndex(std::string_view name) {
+  std::unique_lock<std::shared_mutex> lock(*mutex_);
   const auto it = index_ids_by_name_.find(std::string(name));
   if (it == index_ids_by_name_.end()) {
     return Status::Err(ErrorCode::kNotFound, "index not found");
@@ -331,6 +347,7 @@ Status Catalog::DropIndex(std::string_view name) {
 }
 
 Result<IndexMetadata> Catalog::GetIndex(std::string_view name) const {
+  std::shared_lock<std::shared_mutex> lock(*mutex_);
   const auto it = index_ids_by_name_.find(std::string(name));
   if (it == index_ids_by_name_.end()) {
     return Result<IndexMetadata>::Err(ErrorCode::kNotFound, "index not found");
@@ -343,6 +360,7 @@ Result<IndexMetadata> Catalog::GetIndex(std::string_view name) const {
 }
 
 std::vector<IndexMetadata> Catalog::ListIndexesForTable(TableId table_id) const {
+  std::shared_lock<std::shared_mutex> lock(*mutex_);
   std::vector<IndexMetadata> out;
   for (const auto& [_, entry] : indexes_by_id_) {
     if (entry.meta.table_id == table_id) {

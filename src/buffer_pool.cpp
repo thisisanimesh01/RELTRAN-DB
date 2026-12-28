@@ -1,5 +1,6 @@
 #include "reltran/buffer_pool.hpp"
 
+#include <cstring>
 #include <utility>
 
 namespace reltran {
@@ -40,8 +41,10 @@ void PageGuard::Drop() {
 BufferPoolManager::BufferPoolManager(PageManager& pm, std::size_t pool_size, std::size_t lru_k)
     : pm_(&pm), replacer_(pool_size, lru_k) {
   frames_.reserve(pool_size);
+  frame_latches_.reserve(pool_size);
   for (std::size_t i = 0; i < pool_size; ++i) {
     frames_.emplace_back(pm.PageSize());
+    frame_latches_.push_back(std::make_unique<std::shared_mutex>());
     free_list_.push_back(i);
   }
 }
@@ -67,6 +70,7 @@ Result<FrameId> BufferPoolManager::AcquireVictimFrame() {
   Frame& frame = frames_[fid];
   if (frame.page_id.IsValid()) {
     if (frame.is_dirty) {
+      std::lock_guard<std::mutex> io_lock(disk_io_mutex_);
       if (const Status s = pm_->Disk().WritePage(frame.page); !s.ok()) {
         return s.error();
       }
@@ -78,9 +82,11 @@ Result<FrameId> BufferPoolManager::AcquireVictimFrame() {
   return fid;
 }
 
-Result<PageGuard> BufferPoolManager::FetchPage(PageId page_id) {
+Result<std::pair<PageGuard, std::shared_mutex*>> BufferPoolManager::FetchPageInternal(
+    PageId page_id) {
   if (!page_id.IsValid()) {
-    return Result<PageGuard>::Err(ErrorCode::kInvalidArgument, "invalid PageId");
+    return Result<std::pair<PageGuard, std::shared_mutex*>>::Err(ErrorCode::kInvalidArgument,
+                                                                 "invalid PageId");
   }
 
   std::lock_guard<std::mutex> lock(mutex_);
@@ -90,7 +96,7 @@ Result<PageGuard> BufferPoolManager::FetchPage(PageId page_id) {
     ++frame.pin_count;
     replacer_.RecordAccess(fid);
     replacer_.SetEvictable(fid, false);
-    return PageGuard(this, &frame.page, page_id);
+    return std::make_pair(PageGuard(this, &frame.page, page_id), frame_latches_[fid].get());
   }
 
   const auto fid_res = AcquireVictimFrame();
@@ -98,9 +104,12 @@ Result<PageGuard> BufferPoolManager::FetchPage(PageId page_id) {
   const FrameId fid = fid_res.value();
   Frame& frame = frames_[fid];
 
-  if (const Status s = pm_->Disk().ReadPage(page_id, frame.page); !s.ok()) {
-    free_list_.push_back(fid);
-    return s.error();
+  {
+    std::lock_guard<std::mutex> io_lock(disk_io_mutex_);
+    if (const Status s = pm_->Disk().ReadPage(page_id, frame.page); !s.ok()) {
+      free_list_.push_back(fid);
+      return s.error();
+    }
   }
 
   frame.page_id = page_id;
@@ -109,10 +118,11 @@ Result<PageGuard> BufferPoolManager::FetchPage(PageId page_id) {
   page_table_[page_id] = fid;
   replacer_.RecordAccess(fid);
   replacer_.SetEvictable(fid, false);
-  return PageGuard(this, &frame.page, page_id);
+  return std::make_pair(PageGuard(this, &frame.page, page_id), frame_latches_[fid].get());
 }
 
-Result<PageGuard> BufferPoolManager::NewPage(PageType type, std::uint16_t initial_free_bytes) {
+Result<std::pair<PageGuard, std::shared_mutex*>> BufferPoolManager::NewPageInternal(
+    PageType type, std::uint16_t initial_free_bytes) {
   std::lock_guard<std::mutex> lock(mutex_);
   const auto fid_res = AcquireVictimFrame();
   if (!fid_res.ok()) return fid_res.error();
@@ -133,7 +143,41 @@ Result<PageGuard> BufferPoolManager::NewPage(PageType type, std::uint16_t initia
   page_table_[new_pid] = fid;
   replacer_.RecordAccess(fid);
   replacer_.SetEvictable(fid, false);
-  return PageGuard(this, &frame.page, new_pid);
+  return std::make_pair(PageGuard(this, &frame.page, new_pid), frame_latches_[fid].get());
+}
+
+Result<PageGuard> BufferPoolManager::FetchPage(PageId page_id) {
+  auto res = FetchPageInternal(page_id);
+  if (!res.ok()) return res.error();
+  return std::move(res.value().first);
+}
+
+Result<PageGuard> BufferPoolManager::NewPage(PageType type, std::uint16_t initial_free_bytes) {
+  auto res = NewPageInternal(type, initial_free_bytes);
+  if (!res.ok()) return res.error();
+  return std::move(res.value().first);
+}
+
+Result<ReadPageGuard> BufferPoolManager::FetchPageRead(PageId page_id) {
+  auto res = FetchPageInternal(page_id);
+  if (!res.ok()) return res.error();
+  std::shared_lock<std::shared_mutex> latch(*res.value().second);
+  return ReadPageGuard(std::move(res.value().first), std::move(latch));
+}
+
+Result<WritePageGuard> BufferPoolManager::FetchPageWrite(PageId page_id) {
+  auto res = FetchPageInternal(page_id);
+  if (!res.ok()) return res.error();
+  std::unique_lock<std::shared_mutex> latch(*res.value().second);
+  return WritePageGuard(std::move(res.value().first), std::move(latch));
+}
+
+Result<WritePageGuard> BufferPoolManager::NewPageWrite(PageType type,
+                                                       std::uint16_t initial_free_bytes) {
+  auto res = NewPageInternal(type, initial_free_bytes);
+  if (!res.ok()) return res.error();
+  std::unique_lock<std::shared_mutex> latch(*res.value().second);
+  return WritePageGuard(std::move(res.value().first), std::move(latch));
 }
 
 Status BufferPoolManager::UnpinPage(PageId page_id, bool is_dirty) {
@@ -157,25 +201,64 @@ Status BufferPoolManager::UnpinPage(PageId page_id, bool is_dirty) {
 }
 
 Status BufferPoolManager::FlushPage(PageId page_id) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  const auto it = page_table_.find(page_id);
-  if (it == page_table_.end()) {
-    return Status::Err(ErrorCode::kNotFound, "page not in buffer pool");
+  FrameId fid = 0;
+  std::shared_mutex* latch = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = page_table_.find(page_id);
+    if (it == page_table_.end()) {
+      return Status::Err(ErrorCode::kNotFound, "page not in buffer pool");
+    }
+    fid = it->second;
+    Frame& frame = frames_[fid];
+    if (!frame.is_dirty) {
+      return Status::Ok();
+    }
+    ++frame.pin_count;
+    replacer_.SetEvictable(fid, false);
+    latch = frame_latches_[fid].get();
   }
-  Frame& frame = frames_[it->second];
-  if (frame.is_dirty) {
-    if (const Status s = pm_->Disk().WritePage(frame.page); !s.ok()) return s;
-    frame.is_dirty = false;
+
+  Page copy(pm_->PageSize());
+  {
+    std::shared_lock<std::shared_mutex> page_lock(*latch);
+    copy = frames_[fid].page;
   }
-  return Status::Ok();
+
+  Status write_status = Status::Ok();
+  {
+    std::lock_guard<std::mutex> io_lock(disk_io_mutex_);
+    write_status = pm_->Disk().WritePage(copy);
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Frame& frame = frames_[fid];
+    if (write_status.ok() && frame.page_id == page_id) {
+      frame.is_dirty = false;
+    }
+    --frame.pin_count;
+    if (frame.pin_count == 0) {
+      replacer_.SetEvictable(fid, true);
+    }
+  }
+  return write_status;
 }
 
 Status BufferPoolManager::FlushAllPages() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  for (auto& frame : frames_) {
-    if (frame.page_id.IsValid() && frame.is_dirty) {
-      if (const Status s = pm_->Disk().WritePage(frame.page); !s.ok()) return s;
-      frame.is_dirty = false;
+  std::vector<PageId> dirty_ids;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& frame : frames_) {
+      if (frame.page_id.IsValid() && frame.is_dirty) {
+        dirty_ids.push_back(frame.page_id);
+      }
+    }
+  }
+  for (const PageId pid : dirty_ids) {
+    const Status s = FlushPage(pid);
+    if (!s.ok() && s.error().code() != ErrorCode::kNotFound) {
+      return s;
     }
   }
   return pm_->Sync();

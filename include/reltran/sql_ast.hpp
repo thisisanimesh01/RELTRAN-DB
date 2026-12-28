@@ -187,6 +187,10 @@ struct ExplainStmt {
   std::unique_ptr<Statement> inner;
 };
 
+struct BeginStmt {};
+struct CommitStmt {};
+struct RollbackStmt {};
+
 struct Statement {
   using Node = std::variant<CreateTableStmt,
                             DropTableStmt,
@@ -196,7 +200,10 @@ struct Statement {
                             UpdateStmt,
                             DeleteStmt,
                             SelectStmt,
-                            ExplainStmt>;
+                            ExplainStmt,
+                            BeginStmt,
+                            CommitStmt,
+                            RollbackStmt>;
   SourceLocation loc;
   Node node;
 };

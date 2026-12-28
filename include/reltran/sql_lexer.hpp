@@ -67,6 +67,10 @@ enum class TokenType {
   kExists,
   kExplain,
   kAnalyze,
+  kBegin,
+  kTransaction,
+  kCommit,
+  kRollback,
 
   // Type keywords
   kBoolean,

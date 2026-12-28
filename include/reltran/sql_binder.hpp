@@ -178,6 +178,10 @@ struct BoundExplain {
   std::unique_ptr<BoundStatement> inner;
 };
 
+struct BoundBegin {};
+struct BoundCommit {};
+struct BoundRollback {};
+
 struct BoundStatement {
   using Node = std::variant<BoundCreateTable,
                             BoundDropTable,
@@ -187,7 +191,10 @@ struct BoundStatement {
                             BoundUpdate,
                             BoundDelete,
                             BoundSelect,
-                            BoundExplain>;
+                            BoundExplain,
+                            BoundBegin,
+                            BoundCommit,
+                            BoundRollback>;
   Node node;
 };
 

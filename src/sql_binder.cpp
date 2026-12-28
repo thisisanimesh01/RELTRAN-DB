@@ -767,6 +767,19 @@ Result<std::unique_ptr<BoundStatement>> BindStatement(const Statement& stmt,
     return out;
   }
 
+  if (std::holds_alternative<BeginStmt>(stmt.node)) {
+    out->node = BoundBegin{};
+    return out;
+  }
+  if (std::holds_alternative<CommitStmt>(stmt.node)) {
+    out->node = BoundCommit{};
+    return out;
+  }
+  if (std::holds_alternative<RollbackStmt>(stmt.node)) {
+    out->node = BoundRollback{};
+    return out;
+  }
+
   return Result<std::unique_ptr<BoundStatement>>::Err(ErrorCode::kInternalError,
                                                       "unhandled AST statement node");
 }
