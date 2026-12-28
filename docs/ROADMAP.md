@@ -41,8 +41,8 @@ Seven phases, 47 milestones.
 - [x] **P5-M3**: Checkpointing
 - [x] **P5-M4**: Crash recovery
 - [x] **P5-M5**: Backup and restoration
-- [ ] **P5-M6**: Corruption detection and fault injection *(in progress)*
-- [ ] **P5-M7**: ACID and recovery validation
+- [x] **P5-M6**: Corruption detection and fault injection
+- [ ] **P5-M7**: ACID and recovery validation *(in progress)*
 
 ## Phase 6: Networking and Database Ecosystem
 - [ ] **P6-M1**: Asynchronous TCP server
