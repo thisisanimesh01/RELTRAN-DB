@@ -31,6 +31,11 @@ Result<ExecutionResult> Session::Execute(std::string_view sql) {
   if (db_->IsClosed()) {
     return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument, "Database is closed");
   }
+  if (db_->IsFailedClosed()) {
+    return Result<ExecutionResult>::Err(
+        ErrorCode::kIoError,
+        "Database is in fail-closed state after an unrecoverable storage error");
+  }
   auto ast_res = ParseStatement(sql);
   if (!ast_res.ok()) return ast_res.error();
   auto bound_res = BindStatement(*ast_res.value(), db_->Engine().GetCatalog());
@@ -42,6 +47,11 @@ Result<std::vector<ExecutionResult>> Session::ExecuteScript(std::string_view sql
   if (db_->IsClosed()) {
     return Result<std::vector<ExecutionResult>>::Err(ErrorCode::kInvalidArgument,
                                                      "Database is closed");
+  }
+  if (db_->IsFailedClosed()) {
+    return Result<std::vector<ExecutionResult>>::Err(
+        ErrorCode::kIoError,
+        "Database is in fail-closed state after an unrecoverable storage error");
   }
   auto stmts_res = ParseStatements(sql);
   if (!stmts_res.ok()) return stmts_res.error();
@@ -154,6 +164,13 @@ Status Database::CommitTransaction(const std::shared_ptr<TransactionContext>& tx
   const Status s = txn_mgr_->CommitWithPublisher(txn, [&](Timestamp cts) {
     return version_store_->CommitTxn(txn->id, cts, *engine_);
   });
+  if (!s.ok()) {
+    const ErrorCode c = s.error().code();
+    if (c == ErrorCode::kIoError || c == ErrorCode::kCorruptedData ||
+        c == ErrorCode::kChecksumMismatch) {
+      failed_closed_.store(true, std::memory_order_release);
+    }
+  }
   if (s.ok() && txn != nullptr) {
     lock_mgr_->ReleaseAll(txn->id);
   }
