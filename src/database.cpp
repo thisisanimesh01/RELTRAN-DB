@@ -1,5 +1,6 @@
 #include "reltran/database.hpp"
 
+#include "reltran/backup.hpp"
 #include "reltran/query_executor.hpp"
 #include "reltran/query_operators_ext.hpp"
 #include "reltran/query_planner.hpp"
@@ -23,6 +24,7 @@ struct DatabaseImpl {
   Status AbortTransaction(const std::shared_ptr<TransactionContext>& txn,
                           std::string_view reason = {});
   Status Checkpoint();
+  Status Backup(const std::filesystem::path& backup_dir);
   void MaybeAutoCheckpoint();
   [[nodiscard]] bool CanUseCurrentIndexes(const BoundSelect& sel,
                                           const TransactionContext* txn) const;
@@ -348,6 +350,43 @@ Status detail::DatabaseImpl::Checkpoint() {
   return Status::Ok();
 }
 
+Status detail::DatabaseImpl::Backup(const std::filesystem::path& backup_dir) {
+  std::unique_lock<std::shared_mutex> ddl_lock(ddl_mutex);
+  std::unique_lock<std::shared_mutex> idx_lk(index_read_mutex);
+  if (closed.load(std::memory_order_acquire)) {
+    return Status::Err(ErrorCode::kInvalidArgument, "Database is closed");
+  }
+  if (failed_closed.load(std::memory_order_acquire)) {
+    return Status::Err(ErrorCode::kIoError,
+                       "Database is in fail-closed mode; reopen to recover");
+  }
+  if (const Status fs = engine->Flush(); !fs.ok()) {
+    return fs;
+  }
+  if (const Status ds = engine->PageMgr().Disk().Sync(); !ds.ok()) {
+    return ds;
+  }
+  WalManager* wal = engine->Wal();
+  Lsn ckpt_lsn(0);
+  if (wal != nullptr) {
+    const auto ckpt_res = wal->CheckpointAndRotate(engine->PageMgr().Disk().NumPages());
+    if (!ckpt_res.ok()) {
+      return Status(ckpt_res.error());
+    }
+    ckpt_lsn = ckpt_res.value();
+  }
+  const DiskManager& disk = engine->PageMgr().Disk();
+  const std::filesystem::path wal_path =
+      wal != nullptr ? wal->Path() : std::filesystem::path(disk.DbPath().string() + ".wal");
+  return BackupManager::CreateBackup(disk.DbPath(),
+                                     wal_path,
+                                     disk.DbIdentity(),
+                                     disk.PageSize(),
+                                     disk.NumPages(),
+                                     ckpt_lsn,
+                                     backup_dir);
+}
+
 void detail::DatabaseImpl::MaybeAutoCheckpoint() {
   const std::size_t threshold = auto_checkpoint_bytes.load(std::memory_order_acquire);
   if (threshold == 0 || closed.load(std::memory_order_acquire) ||
@@ -463,6 +502,15 @@ Status Database::Checkpoint() { return impl_->Checkpoint(); }
 
 void Database::SetAutoCheckpointThreshold(std::size_t wal_bytes) noexcept {
   impl_->auto_checkpoint_bytes.store(wal_bytes, std::memory_order_release);
+}
+
+Status Database::Backup(const std::filesystem::path& backup_dir) {
+  return impl_->Backup(backup_dir);
+}
+
+Status Database::Restore(const std::filesystem::path& backup_dir,
+                         const std::filesystem::path& dest_db_path) {
+  return BackupManager::RestoreBackup(backup_dir, dest_db_path);
 }
 
 Status Database::Close() {

@@ -40,8 +40,8 @@ Seven phases, 47 milestones.
 - [x] **P5-M2**: Durable commit ordering
 - [x] **P5-M3**: Checkpointing
 - [x] **P5-M4**: Crash recovery
-- [ ] **P5-M5**: Backup and restoration *(in progress)*
-- [ ] **P5-M6**: Corruption detection and fault injection
+- [x] **P5-M5**: Backup and restoration
+- [ ] **P5-M6**: Corruption detection and fault injection *(in progress)*
 - [ ] **P5-M7**: ACID and recovery validation
 
 ## Phase 6: Networking and Database Ecosystem

@@ -59,6 +59,7 @@ if(RELTRAN_ENABLE_COVERAGE)
 endif()
 
 add_library(reltran_core STATIC
+  src/backup.cpp
   src/btree_index.cpp
   src/buffer_pool.cpp
   src/catalog.cpp
@@ -146,6 +147,7 @@ if(RELTRAN_BUILD_TESTS)
   include(GoogleTest)
 
   add_executable(reltran_tests
+    tests/backup_restore_test.cpp
     tests/btree_index_test.cpp
     tests/buffer_pool_test.cpp
     tests/checkpoint_test.cpp
