@@ -147,6 +147,7 @@ if(RELTRAN_BUILD_TESTS)
   add_executable(reltran_tests
     tests/btree_index_test.cpp
     tests/buffer_pool_test.cpp
+    tests/checkpoint_test.cpp
     tests/concurrent_execution_test.cpp
     tests/core_types_test.cpp
     tests/deadlock_rollback_test.cpp

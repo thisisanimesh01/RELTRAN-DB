@@ -71,6 +71,7 @@ enum class TokenType {
   kTransaction,
   kCommit,
   kRollback,
+  kCheckpoint,
 
   // Type keywords
   kBoolean,

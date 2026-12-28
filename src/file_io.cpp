@@ -199,6 +199,39 @@ Status FileHandle::Sync() {
   return Status::Ok();
 }
 
+Status FileHandle::SyncParentDirectory(const std::filesystem::path& file_path) {
+  std::filesystem::path dir = file_path.parent_path();
+  if (dir.empty()) {
+    dir = ".";
+  }
+  const int dfd = ::open(dir.c_str(), O_RDONLY);
+  if (dfd < 0) {
+    if (errno == ENOTSUP || errno == EINVAL || errno == EACCES) {
+      return Status::Ok();
+    }
+    return MakeErrnoStatus(errno, "open parent directory for sync failed");
+  }
+  Status res = Status::Ok();
+#if defined(__APPLE__)
+  if (::fcntl(dfd, F_FULLFSYNC) != 0) {
+    if (errno != ENOTSUP && errno != EINVAL) {
+      if (::fsync(dfd) != 0 && errno != ENOTSUP && errno != EINVAL && errno != EINTR) {
+        res = MakeErrnoStatus(errno, "directory fsync failed");
+      }
+    }
+  }
+#else
+  while (::fsync(dfd) != 0) {
+    if (errno == EINTR) continue;
+    if (errno == ENOTSUP || errno == EINVAL) break;
+    res = MakeErrnoStatus(errno, "directory fsync failed");
+    break;
+  }
+#endif
+  ::close(dfd);
+  return res;
+}
+
 Status FileHandle::Truncate(std::uint64_t new_size) {
   if (fd_ < 0) {
     return Status::Err(ErrorCode::kInvalidArgument, "file is not open");

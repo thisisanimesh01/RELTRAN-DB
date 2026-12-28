@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P5-M3)
+- Implemented synchronized checkpointing (`Database::Checkpoint()`, SQL `CHECKPOINT;` statement, and `WalManager::CheckpointAndRotate()`) with dirty-page flushing, database sync, `kCheckpoint` record publication, atomic `.ckpt_tmp` WAL rotation, and parent-directory synchronization (`FileHandle::SyncParentDirectory()`).
+- Added configurable auto-checkpoint threshold (`Database::SetAutoCheckpointThreshold()`, default 4 MiB) and `tests/checkpoint_test.cpp`.
+
 ### Added (P5-M2)
 - Integrated `WalManager` with `StorageEngine`, `BufferPoolManager`, `PageManager`, and `DatabaseImpl` for durable commit ordering (`kBegin`, `kPageUndo`, `kPageRedo`, `kFileAlloc`, `kCommit`, `kAbort`) and WAL-before-data LSN enforcement (`wal_->FlushTo(page.PageLsn())` before any page write or eviction).
 - Added 64-bit `db_identity_` to `DiskManager` header page (`[28..40)`), `EnsurePageCount`/`TruncatePages` helpers, WAL-protected autocommit DDL execution, and fail-closed state on post-sync I/O failures.

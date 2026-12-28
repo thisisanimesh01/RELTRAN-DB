@@ -96,6 +96,8 @@ class Database {
   [[nodiscard]] Result<std::vector<ExecutionResult>> ExecuteScript(std::string_view sql);
 
   Status Flush();
+  Status Checkpoint();
+  void SetAutoCheckpointThreshold(std::size_t wal_bytes) noexcept;
   Status Close();
 
   [[nodiscard]] bool IsClosed() const noexcept;

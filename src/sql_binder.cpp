@@ -779,6 +779,10 @@ Result<std::unique_ptr<BoundStatement>> BindStatement(const Statement& stmt,
     out->node = BoundRollback{};
     return out;
   }
+  if (std::holds_alternative<CheckpointStmt>(stmt.node)) {
+    out->node = BoundCheckpoint{};
+    return out;
+  }
 
   return Result<std::unique_ptr<BoundStatement>>::Err(ErrorCode::kInternalError,
                                                       "unhandled AST statement node");

@@ -181,6 +181,7 @@ struct BoundExplain {
 struct BoundBegin {};
 struct BoundCommit {};
 struct BoundRollback {};
+struct BoundCheckpoint {};
 
 struct BoundStatement {
   using Node = std::variant<BoundCreateTable,
@@ -194,7 +195,8 @@ struct BoundStatement {
                             BoundExplain,
                             BoundBegin,
                             BoundCommit,
-                            BoundRollback>;
+                            BoundRollback,
+                            BoundCheckpoint>;
   Node node;
 };
 
