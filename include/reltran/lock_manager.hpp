@@ -78,6 +78,7 @@ class LockManager {
 
   void ReleaseAll(TxnId txn_id);
   void CancelTxn(TxnId txn_id);
+  void CancelAll();
 
   /// Runs cycle detection on the current wait-for graph and returns a cycle if found.
   [[nodiscard]] std::optional<std::vector<TxnId>> DetectDeadlockCycle() const;
