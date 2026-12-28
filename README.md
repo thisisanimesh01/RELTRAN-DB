@@ -4,6 +4,12 @@
 
 ## Implemented Features
 
+- **Durability, Recovery & Reliability (Phase 5)**:
+  - `WalManager` (`wal.hpp`, `wal.cpp`) with physical Undo+Redo WAL (`kBegin`, `kPageUndo`, `kPageRedo`, `kFileAlloc`, `kCommit`, `kAbort`, `kCheckpoint`), CRC32C record checksums, database identity validation, and WAL-before-data LSN enforcement (`wal_->FlushTo(page.PageLsn())`).
+  - Synchronized `Database::Checkpoint()` / SQL `CHECKPOINT;` with atomic `.ckpt_tmp` WAL rotation, parent-directory sync, and configurable auto-checkpoint threshold (`SetAutoCheckpointThreshold`).
+  - Automatic idempotent `RecoveryManager::Recover()` on `StorageEngine::Open` / `Database::Open`, plus POSIX `flock(LOCK_EX | LOCK_NB)` exclusive database file locking.
+  - Quiesced `BackupManager` (`Database::Backup()`, `Database::Restore()`, CLI `--backup`/`--restore`/`.backup`) with CRC32C-verified `backup.manifest` and path-traversal/symlink safety.
+  - See [docs/WAL_FORMAT.md](docs/WAL_FORMAT.md), [docs/RECOVERY.md](docs/RECOVERY.md), and [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
 - **Transactions, MVCC & Concurrency Control (Phase 4)**:
   - `TransactionManager` (`BEGIN [TRANSACTION]`, `COMMIT`, `ROLLBACK`, autocommit) and multi-session shared `Database` (`Session`).
   - `VersionStore` with stable logical `RowId`s, MVCC `RowVersion` chains, snapshot isolation, read-your-own-writes, snapshot-safe index fallback, and periodic/explicit garbage collection (`ReclaimObsoleteVersions`).
@@ -93,15 +99,15 @@ Run the CLI binary:
 
 ## Development Status
 
-- **Current Phase**: Phase 3 — SQL Processing and Query Execution
-- **Active Milestone**: P3-M5 (Aggregation, sorting and joins)
+- **Current Phase**: Phase 5 — Durability, Recovery and Reliability (32/47 milestones complete; Phases 1–5 complete)
+- **Next Phase**: Phase 6 — Networking and Database Ecosystem
 
 ## Known Limitations
 
-- SQL processing, query planning/execution, MVCC transactions, WAL/crash recovery, and TCP networking are not yet implemented (scheduled for Phases 3–6).
-- `BufferPoolManager` synchronizes pool metadata (pin counts, page table, eviction), not concurrent payload reads/writes on the same `PageId`; page-level latching is deferred to Phase 4.
+- TCP networking, client-server wire protocol, and authentication are not yet implemented (scheduled for Phase 6).
 - `BTreeIndex` currently indexes `INT32` and `INT64` columns with unique keys.
-- RelTran-DB is not yet ACID-compliant or production-ready.
+- Snapshot Isolation is the supported isolation level (permits write-skew; not full serializability).
+- RelTran-DB is an educational/engineering database engine and is not production-hardened.
 
 ## License
 
