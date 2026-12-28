@@ -80,6 +80,7 @@ add_library(reltran_core STATIC
   src/storage_engine.cpp
   src/transaction_manager.cpp
   src/version.cpp
+  src/version_store.cpp
 )
 
 target_include_directories(reltran_core
@@ -133,6 +134,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/core_types_test.cpp
     tests/disk_manager_test.cpp
     tests/heap_catalog_test.cpp
+    tests/mvcc_versions_test.cpp
     tests/page_manager_test.cpp
     tests/query_executor_test.cpp
     tests/serialization_io_test.cpp

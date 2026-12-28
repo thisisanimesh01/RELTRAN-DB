@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P4-M2)
+- `VersionStore` (`version_store.hpp`, `version_store.cpp`) implementing stable logical `RowId`s, MVCC `RowVersion` chains, transaction-local staged inserts/updates/deletes, read-your-own-writes, tombstones, old-version retention, and compensation on storage errors.
+- Unit and integration tests in `tests/mvcc_versions_test.cpp`.
+
 ### Added (P4-M1)
 - `TransactionManager` (`transaction_manager.hpp`, `transaction_manager.cpp`) with `ACTIVE`/`COMMITTED`/`ABORTED` state machine, monotonic `TxnId` and commit timestamps, and active transaction registry.
 - Shared `Database` and independent `Session` model (`database.hpp`, `database.cpp`) supporting `BEGIN [TRANSACTION]`, `COMMIT`, `ROLLBACK`, autocommit, and serialized DDL concurrency guards.
