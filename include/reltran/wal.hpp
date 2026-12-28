@@ -8,7 +8,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <mutex>
+#include <unordered_set>
 #include <vector>
 
 namespace reltran {
@@ -115,6 +117,17 @@ class WalReader {
 /// Thread-safe Write-Ahead Log coordinator managing monotonic LSNs and durable sync.
 class WalManager {
  public:
+  enum class FaultPoint {
+    kBeforeWalAppend,
+    kBeforeCommitAppend,
+    kAfterCommitAppendBeforeSync,
+    kDuringWalSync,
+    kAfterWalSyncBeforeData,
+    kDuringDataWrite,
+    kBeforeCheckpointSync,
+  };
+  using FaultHook = std::function<Status(FaultPoint)>;
+
   [[nodiscard]] static Result<std::unique_ptr<WalManager>> Create(
       const std::filesystem::path& wal_path,
       std::uint64_t db_identity,
@@ -130,6 +143,33 @@ class WalManager {
   Status SetCheckpointLsn(Lsn checkpoint_lsn);
   Status ResetForCheckpoint(Lsn new_checkpoint_lsn);
   Status Close();
+
+  // Transaction-scoped physical logging helpers
+  Status BeginWalTxn(TxnId txn_id);
+  [[nodiscard]] bool HasActiveWalTxn() const noexcept {
+    return active_txn_id_.load(std::memory_order_acquire) != 0ULL;
+  }
+  [[nodiscard]] TxnId ActiveWalTxnId() const noexcept {
+    return TxnId(active_txn_id_.load(std::memory_order_acquire));
+  }
+  Status LogPageUndoIfNeeded(TxnId txn_id, PageId page_id, std::span<const std::byte> before_raw);
+  [[nodiscard]] Result<Lsn> LogPageRedo(TxnId txn_id,
+                                        PageId page_id,
+                                        std::span<const std::byte> after_raw);
+  [[nodiscard]] Result<Lsn> LogFileAlloc(TxnId txn_id,
+                                         std::uint32_t old_num_pages,
+                                         std::uint32_t new_num_pages);
+  Status CommitWalTxn(TxnId txn_id);
+  Status AbortWalTxn(TxnId txn_id);
+
+  void SetFaultHook(FaultHook hook) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    fault_hook_ = std::move(hook);
+  }
+  Status CheckFault(FaultPoint pt) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    return fault_hook_ ? fault_hook_(pt) : Status::Ok();
+  }
 
   [[nodiscard]] Lsn NextLsn() const noexcept {
     return Lsn(next_lsn_.load(std::memory_order_acquire));
@@ -161,6 +201,10 @@ class WalManager {
   std::atomic<std::uint64_t> next_lsn_{1};
   std::atomic<std::uint64_t> flushed_lsn_{0};
   std::atomic<std::uint64_t> durable_lsn_{0};
+  std::atomic<std::uint64_t> active_txn_id_{0};
+  Lsn active_prev_lsn_{Lsn(0)};
+  std::unordered_set<std::uint32_t> undo_logged_pages_;
+  FaultHook fault_hook_;
 };
 
 }  // namespace reltran

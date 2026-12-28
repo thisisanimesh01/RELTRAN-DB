@@ -5,6 +5,7 @@
 #include "reltran/page.hpp"
 #include "reltran/page_manager.hpp"
 #include "reltran/types.hpp"
+#include "reltran/wal.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -168,6 +169,8 @@ class BufferPoolManager {
   [[nodiscard]] std::size_t PoolSize() const noexcept { return frames_.size(); }
   [[nodiscard]] std::size_t FreeFrameCount() const noexcept;
 
+  void SetWalManager(WalManager* wal) noexcept { wal_ = wal; }
+
  private:
   struct Frame {
     explicit Frame(std::uint32_t page_size) : page(page_size) {}
@@ -175,6 +178,8 @@ class BufferPoolManager {
     PageId page_id{PageId::Invalid()};
     std::uint32_t pin_count{0};
     bool is_dirty{false};
+    bool has_before_image{false};
+    std::vector<std::byte> before_image;
   };
 
   [[nodiscard]] Result<FrameId> AcquireVictimFrame();
@@ -183,6 +188,7 @@ class BufferPoolManager {
       PageType type, std::uint16_t initial_free_bytes);
 
   PageManager* pm_;
+  WalManager* wal_{nullptr};
   std::vector<Frame> frames_;
   std::vector<std::unique_ptr<std::shared_mutex>> frame_latches_;
   std::deque<FrameId> free_list_;

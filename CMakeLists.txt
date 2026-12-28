@@ -151,6 +151,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/core_types_test.cpp
     tests/deadlock_rollback_test.cpp
     tests/disk_manager_test.cpp
+    tests/durable_commit_test.cpp
     tests/heap_catalog_test.cpp
     tests/lock_manager_test.cpp
     tests/mvcc_versions_test.cpp

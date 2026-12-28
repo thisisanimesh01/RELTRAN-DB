@@ -5,12 +5,23 @@
 #include "reltran/serialization.hpp"
 
 #include <bit>
+#include <chrono>
 #include <limits>
+#include <random>
 #include <vector>
 
 namespace reltran {
 
 namespace {
+
+std::uint64_t GenerateDbIdentity() {
+  std::random_device rd;
+  const std::uint64_t r1 = static_cast<std::uint64_t>(rd());
+  const std::uint64_t r2 = static_cast<std::uint64_t>(
+      std::chrono::steady_clock::now().time_since_epoch().count());
+  const std::uint64_t id = (r1 << 32U) ^ r2;
+  return (id == 0ULL) ? 1ULL : id;
+}
 
 Status ValidatePageSize(std::uint32_t page_size) {
   if (page_size < kMinPageSize || page_size > kMaxPageSize) {
@@ -34,8 +45,8 @@ Result<DiskManager> DiskManager::Create(const std::filesystem::path& db_path,
     return file_res.error();
   }
 
-  DiskManager dm(std::move(file_res.value()), page_size, 0);
-  if (const Status s = dm.WriteFileHeader(); !s.ok()) {
+  DiskManager dm(db_path, std::move(file_res.value()), page_size, 0, GenerateDbIdentity());
+  if (const Status s = dm.WriteFileHeader(true); !s.ok()) {
     return s.error();
   }
   if (const Status s = dm.Sync(); !s.ok()) {
@@ -101,11 +112,26 @@ Result<DiskManager> DiskManager::Open(const std::filesystem::path& db_path) {
                                     "database file is truncated relative to num_pages");
   }
 
-  return DiskManager(std::move(file), page_size, num_pages);
+  std::uint64_t db_identity = 0;
+  if (size_res.value() >= kHeaderEncodedSize + 12U) {
+    std::vector<std::byte> id_buf(12U);
+    if (file.ReadExact(FileOffset(kHeaderEncodedSize), id_buf).ok()) {
+      BinaryReader ir(id_buf);
+      const auto id_val = ir.ReadU64();
+      const auto id_crc = ir.ReadU32();
+      if (id_val.ok() && id_crc.ok() &&
+          Crc32c(std::span<const std::byte>(id_buf).first(8)) == id_crc.value()) {
+        db_identity = id_val.value();
+      }
+    }
+  }
+
+  return DiskManager(db_path, std::move(file), page_size, num_pages, db_identity);
 }
 
-Status DiskManager::WriteFileHeader() {
-  std::vector<std::byte> buf(page_size_, std::byte{0});
+Status DiskManager::WriteFileHeader(bool full_page_zero) {
+  const std::size_t write_len = full_page_zero ? page_size_ : (kHeaderEncodedSize + 12U);
+  std::vector<std::byte> buf(write_len, std::byte{0});
   SpanWriter writer(std::span<std::byte>(buf).subspan(0, kHeaderEncodedSize));
 
   FileMetadata meta;
@@ -117,7 +143,35 @@ Status DiskManager::WriteFileHeader() {
       Crc32c(std::span<const std::byte>(buf).subspan(0, kHeaderEncodedSize - 4));
   if (const Status s = writer.WriteU32(crc); !s.ok()) return s;
 
+  SpanWriter id_writer(std::span<std::byte>(buf).subspan(kHeaderEncodedSize, 12U));
+  if (const Status s = id_writer.WriteU64(db_identity_); !s.ok()) return s;
+  const std::uint32_t id_crc =
+      Crc32c(std::span<const std::byte>(buf).subspan(kHeaderEncodedSize, 8));
+  if (const Status s = id_writer.WriteU32(id_crc); !s.ok()) return s;
+
   return file_.WriteExact(FileOffset(0), buf);
+}
+
+Status DiskManager::EnsurePageCount(std::uint32_t min_num_pages) {
+  if (min_num_pages <= num_pages_) return Status::Ok();
+  const std::uint64_t target_size =
+      (1ULL + static_cast<std::uint64_t>(min_num_pages)) * page_size_;
+  const auto cur_size = file_.Size();
+  if (!cur_size.ok()) return Status(cur_size.error());
+  if (cur_size.value() < target_size) {
+    if (const Status ts = file_.Truncate(target_size); !ts.ok()) return ts;
+  }
+  num_pages_ = min_num_pages;
+  return WriteFileHeader(false);
+}
+
+Status DiskManager::TruncatePages(std::uint32_t target_num_pages) {
+  if (target_num_pages >= num_pages_) return Status::Ok();
+  num_pages_ = target_num_pages;
+  if (const Status hs = WriteFileHeader(false); !hs.ok()) return hs;
+  const std::uint64_t target_size =
+      (1ULL + static_cast<std::uint64_t>(target_num_pages)) * page_size_;
+  return file_.Truncate(target_size);
 }
 
 Result<FileOffset> DiskManager::PageOffset(PageId page_id) const {

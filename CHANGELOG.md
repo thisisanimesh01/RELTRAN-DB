@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P5-M2)
+- Integrated `WalManager` with `StorageEngine`, `BufferPoolManager`, `PageManager`, and `DatabaseImpl` for durable commit ordering (`kBegin`, `kPageUndo`, `kPageRedo`, `kFileAlloc`, `kCommit`, `kAbort`) and WAL-before-data LSN enforcement (`wal_->FlushTo(page.PageLsn())` before any page write or eviction).
+- Added 64-bit `db_identity_` to `DiskManager` header page (`[28..40)`), `EnsurePageCount`/`TruncatePages` helpers, WAL-protected autocommit DDL execution, and fail-closed state on post-sync I/O failures.
+- Added durable commit ordering and fault-hook tests in `tests/durable_commit_test.cpp`.
+
 ### Added (P5-M1)
 - Persistent Write-Ahead Logging (WAL) subsystem (`wal.hpp`, `wal.cpp`) with `WalHeader`, `WalRecord`, `WalWriter`, `WalReader`, and `WalManager` supporting monotonic LSNs, CRC32C checksums, little-endian serialization, database identity validation, and incomplete-tail vs. mid-log corruption detection.
 - Documented binary WAL layout in `docs/WAL_FORMAT.md` and added WAL tests in `tests/wal_test.cpp`.

@@ -4,6 +4,7 @@
 #include "reltran/error.hpp"
 #include "reltran/page.hpp"
 #include "reltran/types.hpp"
+#include "reltran/wal.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -68,6 +69,8 @@ class PageManager {
     return disk_.Close();
   }
 
+  void SetWalManager(WalManager* wal) noexcept { wal_ = wal; }
+
  private:
   Status LoadMetadata();
   Status PersistMetadata();
@@ -75,6 +78,7 @@ class PageManager {
   [[nodiscard]] std::size_t OverflowFsmCapacity() const noexcept;
 
   DiskManager disk_;
+  WalManager* wal_{nullptr};
   PageId free_list_head_{PageId::Invalid()};
   PageId catalog_root_page_{PageId::Invalid()};
   std::uint32_t free_page_count_{0};

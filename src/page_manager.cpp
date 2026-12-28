@@ -133,8 +133,13 @@ Status PageManager::PersistMetadata() {
   }
 
   while (fsm_pages_.size() < 1 + needed_overflow) {
+    const std::uint32_t old_np = disk_.NumPages();
     const auto new_fsm = disk_.AllocatePage();
     if (!new_fsm.ok()) return Status(new_fsm.error());
+    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+      auto al = wal_->LogFileAlloc(wal_->ActiveWalTxnId(), old_np, disk_.NumPages());
+      if (!al.ok()) return Status(al.error());
+    }
     fsm_pages_.push_back(new_fsm.value());
     if (free_space_.size() <= new_fsm.value().value()) {
       free_space_.resize(new_fsm.value().value() + 1, 0);
@@ -143,6 +148,16 @@ Status PageManager::PersistMetadata() {
 
   // Write PageId(0)
   {
+    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+      Page old_p0(disk_.PageSize());
+      if (disk_.ReadPage(PageId(0), old_p0).ok()) {
+        if (const Status us =
+                wal_->LogPageUndoIfNeeded(wal_->ActiveWalTxnId(), PageId(0), old_p0.RawData());
+            !us.ok()) {
+          return us;
+        }
+      }
+    }
     Page p0(disk_.PageSize());
     p0.Reset(PageId(0), PageType::kFreeList);
     SpanWriter w0(p0.Payload());
@@ -159,12 +174,29 @@ Status PageManager::PersistMetadata() {
     for (std::uint32_t i = 0; i < head_cnt; ++i) {
       if (const Status s = w0.WriteU16(free_space_[i]); !s.ok()) return s;
     }
+    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+      if (const Status fs = p0.FinalizeHeader(); !fs.ok()) return fs;
+      auto rlsn = wal_->LogPageRedo(wal_->ActiveWalTxnId(), PageId(0), p0.RawData());
+      if (!rlsn.ok()) return Status(rlsn.error());
+      p0.SetLsn(rlsn.value());
+      if (const Status ws = wal_->FlushTo(rlsn.value()); !ws.ok()) return ws;
+    }
     if (const Status s = disk_.WritePage(p0); !s.ok()) return s;
   }
 
   // Write overflow FSM pages
   std::size_t offset = head_cap;
   for (std::size_t idx = 1; idx < fsm_pages_.size(); ++idx) {
+    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+      Page old_ovf(disk_.PageSize());
+      if (disk_.ReadPage(fsm_pages_[idx], old_ovf).ok()) {
+        if (const Status us = wal_->LogPageUndoIfNeeded(
+                wal_->ActiveWalTxnId(), fsm_pages_[idx], old_ovf.RawData());
+            !us.ok()) {
+          return us;
+        }
+      }
+    }
     Page ovf(disk_.PageSize());
     ovf.Reset(fsm_pages_[idx], PageType::kFreeList);
     SpanWriter w(ovf.Payload());
@@ -177,6 +209,13 @@ Status PageManager::PersistMetadata() {
     if (const Status s = w.WriteU32(cnt); !s.ok()) return s;
     for (std::uint32_t i = 0; i < cnt; ++i) {
       if (const Status s = w.WriteU16(free_space_[offset + i]); !s.ok()) return s;
+    }
+    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+      if (const Status fs = ovf.FinalizeHeader(); !fs.ok()) return fs;
+      auto rlsn = wal_->LogPageRedo(wal_->ActiveWalTxnId(), fsm_pages_[idx], ovf.RawData());
+      if (!rlsn.ok()) return Status(rlsn.error());
+      ovf.SetLsn(rlsn.value());
+      if (const Status ws = wal_->FlushTo(rlsn.value()); !ws.ok()) return ws;
     }
     if (const Status s = disk_.WritePage(ovf); !s.ok()) return s;
     offset += cnt;
@@ -203,6 +242,13 @@ Result<PageId> PageManager::AllocatePage(PageType type, std::uint16_t initial_fr
       return Result<PageId>::Err(ErrorCode::kCorruptedData,
                                       "corrupted free-list page encountered during allocation");
     }
+    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+      if (const Status us =
+              wal_->LogPageUndoIfNeeded(wal_->ActiveWalTxnId(), head, free_page.RawData());
+          !us.ok()) {
+        return us.error();
+      }
+    }
     BinaryReader r(free_page.Payload());
     const auto next_res = r.ReadU32();
     if (!next_res.ok()) return next_res.error();
@@ -213,13 +259,25 @@ Result<PageId> PageManager::AllocatePage(PageType type, std::uint16_t initial_fr
     }
     allocated_id = head;
   } else {
+    const std::uint32_t old_np = disk_.NumPages();
     const auto alloc_res = disk_.AllocatePage();
     if (!alloc_res.ok()) return alloc_res.error();
     allocated_id = alloc_res.value();
+    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+      auto al = wal_->LogFileAlloc(wal_->ActiveWalTxnId(), old_np, disk_.NumPages());
+      if (!al.ok()) return al.error();
+    }
   }
 
   Page page(disk_.PageSize());
   page.Reset(allocated_id, type);
+  if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+    if (const Status fs = page.FinalizeHeader(); !fs.ok()) return fs.error();
+    auto rlsn = wal_->LogPageRedo(wal_->ActiveWalTxnId(), allocated_id, page.RawData());
+    if (!rlsn.ok()) return rlsn.error();
+    page.SetLsn(rlsn.value());
+    if (const Status ws = wal_->FlushTo(rlsn.value()); !ws.ok()) return ws.error();
+  }
   if (const Status s = disk_.WritePage(page); !s.ok()) {
     return s.error();
   }
@@ -257,6 +315,18 @@ Status PageManager::DeallocatePage(PageId page_id) {
   SpanWriter writer(free_page.Payload());
   if (const Status s = writer.WriteU32(free_list_head_.value()); !s.ok()) {
     return s;
+  }
+  if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+    if (const Status us =
+            wal_->LogPageUndoIfNeeded(wal_->ActiveWalTxnId(), page_id, existing.RawData());
+        !us.ok()) {
+      return us;
+    }
+    if (const Status fs = free_page.FinalizeHeader(); !fs.ok()) return fs;
+    auto rlsn = wal_->LogPageRedo(wal_->ActiveWalTxnId(), page_id, free_page.RawData());
+    if (!rlsn.ok()) return Status(rlsn.error());
+    free_page.SetLsn(rlsn.value());
+    if (const Status ws = wal_->FlushTo(rlsn.value()); !ws.ok()) return ws;
   }
   if (const Status s = disk_.WritePage(free_page); !s.ok()) {
     return s;
