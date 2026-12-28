@@ -145,6 +145,18 @@ class Parser {
     if (Match(TokenType::kDelete)) return ParseDelete(loc);
     if (Match(TokenType::kSelect)) return ParseSelect(loc);
     if (Match(TokenType::kExplain)) return ParseExplain(loc);
+    if (Match(TokenType::kBegin)) {
+      (void)Match(TokenType::kTransaction);
+      return MakeStmt(loc, BeginStmt{});
+    }
+    if (Match(TokenType::kCommit)) {
+      (void)Match(TokenType::kTransaction);
+      return MakeStmt(loc, CommitStmt{});
+    }
+    if (Match(TokenType::kRollback)) {
+      (void)Match(TokenType::kTransaction);
+      return MakeStmt(loc, RollbackStmt{});
+    }
 
     return SyntaxError(loc, std::string("unexpected token '") + Current().text + "'");
   }

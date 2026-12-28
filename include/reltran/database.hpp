@@ -5,16 +5,21 @@
 #include "reltran/schema.hpp"
 #include "reltran/sql_binder.hpp"
 #include "reltran/storage_engine.hpp"
+#include "reltran/transaction_manager.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace reltran::sql {
+
+class Database;
 
 struct ExecutionResult {
   std::vector<std::string> column_names;
@@ -24,8 +29,35 @@ struct ExecutionResult {
   std::string explain_text;
 };
 
-/// High-level SQL database session facade coordinating parsing, semantic binding,
-/// DDL/DML execution, and query execution over StorageEngine.
+/// Independent SQL session sharing a Database instance and TransactionManager.
+/// Preserves explicit transaction state across statements and aborts any active
+/// transaction on destruction.
+class Session {
+ public:
+  explicit Session(Database& db) noexcept : db_(&db) {}
+  ~Session();
+
+  Session(const Session&) = delete;
+  Session& operator=(const Session&) = delete;
+
+  [[nodiscard]] Result<ExecutionResult> Execute(std::string_view sql);
+  [[nodiscard]] Result<std::vector<ExecutionResult>> ExecuteScript(std::string_view sql);
+
+  [[nodiscard]] bool HasActiveTransaction() const noexcept { return active_txn_ != nullptr; }
+  [[nodiscard]] std::shared_ptr<TransactionContext> ActiveTransaction() const noexcept {
+    return active_txn_;
+  }
+
+ private:
+  [[nodiscard]] Result<ExecutionResult> ExecuteBound(const BoundStatement& stmt);
+
+  Database* db_;
+  std::shared_ptr<TransactionContext> active_txn_;
+};
+
+/// Shared SQL database instance owning StorageEngine and TransactionManager.
+/// Supports multiple concurrent Session objects with autocommit, explicit
+/// BEGIN/COMMIT/ROLLBACK transactions, and serialized DDL guards.
 class Database {
  public:
   [[nodiscard]] static Result<std::unique_ptr<Database>> Create(
@@ -37,21 +69,37 @@ class Database {
       const std::filesystem::path& db_path,
       std::size_t buffer_pool_pages = 1024);
 
+  ~Database();
+
+  [[nodiscard]] std::unique_ptr<Session> CreateSession();
+
   [[nodiscard]] Result<ExecutionResult> Execute(std::string_view sql);
   [[nodiscard]] Result<std::vector<ExecutionResult>> ExecuteScript(std::string_view sql);
 
-  Status Flush() { return engine_->Flush(); }
-  Status Close() { return engine_->Close(); }
+  Status Flush();
+  Status Close();
 
+  [[nodiscard]] bool IsClosed() const noexcept {
+    return closed_.load(std::memory_order_acquire);
+  }
   [[nodiscard]] StorageEngine& Engine() noexcept { return *engine_; }
   [[nodiscard]] const StorageEngine& Engine() const noexcept { return *engine_; }
+  [[nodiscard]] TransactionManager& TxnManager() noexcept { return *txn_mgr_; }
+  [[nodiscard]] const TransactionManager& TxnManager() const noexcept { return *txn_mgr_; }
 
  private:
-  explicit Database(std::unique_ptr<StorageEngine> engine) : engine_(std::move(engine)) {}
+  friend class Session;
 
-  [[nodiscard]] Result<ExecutionResult> ExecuteBound(const BoundStatement& stmt);
+  explicit Database(std::unique_ptr<StorageEngine> engine);
+
+  [[nodiscard]] Result<ExecutionResult> ExecuteStatementInTxn(
+      const BoundStatement& stmt, const std::shared_ptr<TransactionContext>& txn);
 
   std::unique_ptr<StorageEngine> engine_;
+  std::unique_ptr<TransactionManager> txn_mgr_;
+  std::unique_ptr<Session> default_session_;
+  mutable std::shared_mutex ddl_mutex_;
+  std::atomic<bool> closed_{false};
 };
 
 }  // namespace reltran::sql

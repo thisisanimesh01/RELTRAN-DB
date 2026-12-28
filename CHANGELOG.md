@@ -4,6 +4,12 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P4-M1)
+- `TransactionManager` (`transaction_manager.hpp`, `transaction_manager.cpp`) with `ACTIVE`/`COMMITTED`/`ABORTED` state machine, monotonic `TxnId` and commit timestamps, and active transaction registry.
+- Shared `Database` and independent `Session` model (`database.hpp`, `database.cpp`) supporting `BEGIN [TRANSACTION]`, `COMMIT`, `ROLLBACK`, autocommit, and serialized DDL concurrency guards.
+- `ReadPageGuard` / `WritePageGuard` with per-frame `std::shared_mutex` latches in `BufferPoolManager`, plus thread-safe `PageManager` and `Catalog` synchronization.
+- Lifecycle and concurrency guard tests in `tests/txn_lifecycle_test.cpp`.
+
 ### Added (P3-M7)
 - `EXPLAIN` and `EXPLAIN ANALYZE` execution for `SELECT` statements in `Database::ExecuteBound` (`src/database.cpp`) with operator names, estimated cardinality/cost, actual row counts, and operator/total execution timings.
 - Local interactive and batch SQL CLI (`src/main.cpp`) supporting `-c`/`--command`, `-f`/`--file`, `.help`, `.tables`, `.flush`, `.version`, `.exit`/`.quit`, formatted table output, and `NULL` display.

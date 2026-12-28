@@ -186,6 +186,7 @@ Status PageManager::PersistMetadata() {
 }
 
 Result<PageId> PageManager::AllocatePage(PageType type, std::uint16_t initial_free_bytes) {
+  std::lock_guard<std::recursive_mutex> lock(*mutex_);
   if (type == PageType::kInvalid || type == PageType::kFreeList) {
     return Result<PageId>::Err(ErrorCode::kInvalidArgument,
                                "cannot allocate page with kInvalid or kFreeList type");
@@ -235,6 +236,7 @@ Result<PageId> PageManager::AllocatePage(PageType type, std::uint16_t initial_fr
 }
 
 Status PageManager::DeallocatePage(PageId page_id) {
+  std::lock_guard<std::recursive_mutex> lock(*mutex_);
   if (!page_id.IsValid() || page_id == PageId(0) || page_id.value() >= disk_.NumPages()) {
     return Status::Err(ErrorCode::kOutOfRange, "cannot deallocate invalid or reserved PageId");
   }
@@ -269,6 +271,7 @@ Status PageManager::DeallocatePage(PageId page_id) {
 }
 
 Status PageManager::UpdateFreeSpace(PageId page_id, std::uint16_t free_bytes) {
+  std::lock_guard<std::recursive_mutex> lock(*mutex_);
   if (!page_id.IsValid() || page_id == PageId(0) || page_id.value() >= disk_.NumPages()) {
     return Status::Err(ErrorCode::kOutOfRange, "page_id out of range");
   }
@@ -280,6 +283,7 @@ Status PageManager::UpdateFreeSpace(PageId page_id, std::uint16_t free_bytes) {
 }
 
 Result<std::uint16_t> PageManager::GetFreeSpace(PageId page_id) const {
+  std::lock_guard<std::recursive_mutex> lock(*mutex_);
   if (!page_id.IsValid() || page_id.value() >= free_space_.size()) {
     return Result<std::uint16_t>::Err(ErrorCode::kOutOfRange, "page_id out of range");
   }
@@ -287,6 +291,7 @@ Result<std::uint16_t> PageManager::GetFreeSpace(PageId page_id) const {
 }
 
 std::optional<PageId> PageManager::FindPageWithSpace(std::uint16_t needed_bytes) const {
+  std::lock_guard<std::recursive_mutex> lock(*mutex_);
   for (std::uint32_t i = 1; i < free_space_.size(); ++i) {
     if (free_space_[i] >= needed_bytes) {
       return PageId(i);
@@ -296,6 +301,7 @@ std::optional<PageId> PageManager::FindPageWithSpace(std::uint16_t needed_bytes)
 }
 
 Status PageManager::SetCatalogRootPage(PageId root_page) {
+  std::lock_guard<std::recursive_mutex> lock(*mutex_);
   catalog_root_page_ = root_page;
   return PersistMetadata();
 }

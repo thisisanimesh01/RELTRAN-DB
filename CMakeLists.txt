@@ -78,6 +78,7 @@ add_library(reltran_core STATIC
   src/sql_parser.cpp
   src/sql_types.cpp
   src/storage_engine.cpp
+  src/transaction_manager.cpp
   src/version.cpp
 )
 
@@ -143,6 +144,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/sql_optimizer_test.cpp
     tests/sql_parser_test.cpp
     tests/storage_integration_test.cpp
+    tests/txn_lifecycle_test.cpp
     tests/version_test.cpp
   )
 
