@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P7-M5)
+- Added CMake `GNUInstallDirs` install rules for `reltran`, `reltran_server`, `reltran_client`, `libreltran_core.a`, `libreltran_client_sdk.a`, and `include/reltran/*.hpp`.
+- Added `Linux Clang Build & Test (Release)` CI job in `.github/workflows/ci.yml` and documented platform support & SDK linkage in `docs/INSTALLATION.md`.
+
 ### Added (P7-M4)
 - Added 6 deterministic mutational fuzz targets in `tests/fuzz_targets_test.cpp` (SQL parser, wire protocol decoders, WAL decoders, page/slotted-page/tuple deserializers, credential store parser, and backup manifest parser; 30,000 total fuzz executions per run under ASan+UBSan).
 - Expanded `SECURITY.md` with threat model, trust boundaries, loopback-only transport boundary, fuzzing documentation, and vulnerability reporting guidance.
