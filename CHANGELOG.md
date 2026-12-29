@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P6-M5)
+- Implemented `reltran_client_sdk` (`client_sdk.hpp`, `client_sdk.cpp`) with RAII `ClientConnection`, `ClientConfig`, and `ClientTransaction`.
+- Implemented standalone `reltran_client` CLI (`src/client_main.cpp`) with `--host`, `--port` (default `7432`), `--user`, no-echo password input / `RELTRAN_PASSWORD`, `-c`/`-f`/REPL, table and `--json` output, and non-interactive exit codes.
+- Added `examples/client_sdk_example.cpp`, `tests/client_sdk_test.cpp`, and `docs/CLIENT_SDK.md`.
+
 ### Added (P6-M4)
 - Implemented `AuthManager` (`auth.hpp`, `auth.cpp`) using OpenSSL `libcrypto` PBKDF2-HMAC-SHA256 (`100,000` iterations), 16-byte CSPRNG salts, `CRYPTO_memcmp` constant-time verification, `0600` atomic credential persistence, brute-force throttling, and `admin`/`read_write`/`read_only` roles.
 - Enforced centralized bound-AST authorization (`AuthorizeBoundStatement` via `Session::ExecuteScriptAuthorized`), session lifetime expiration, and strict loopback-only binding in `ServerConfig::Validate()`.
