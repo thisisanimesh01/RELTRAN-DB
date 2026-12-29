@@ -1,0 +1,9 @@
+build/
+.git/
+.github/
+.venv*
+*.db
+*.rtdb
+*.wal
+*.tmp
+benchmarks/results/

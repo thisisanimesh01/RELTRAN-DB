@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P7-M6)
+- Added multi-stage `Dockerfile` (non-root `reltran` user, persistent `/var/lib/reltran/data` volume, `HEALTHCHECK`, `SIGTERM` graceful shutdown, loopback-only default boundary) and `.dockerignore`.
+- Added 17-step end-to-end demonstration script `examples/demo_e2e.sh` and rewrote `README.md` with Mermaid architecture diagram, quick start, SDK example, verified benchmarks, and security boundary documentation.
+
 ### Added (P7-M5)
 - Added CMake `GNUInstallDirs` install rules for `reltran`, `reltran_server`, `reltran_client`, `libreltran_core.a`, `libreltran_client_sdk.a`, and `include/reltran/*.hpp`.
 - Added `Linux Clang Build & Test (Release)` CI job in `.github/workflows/ci.yml` and documented platform support & SDK linkage in `docs/INSTALLATION.md`.
