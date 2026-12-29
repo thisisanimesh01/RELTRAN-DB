@@ -93,6 +93,7 @@ add_library(reltran_core STATIC
   src/version.cpp
   src/version_store.cpp
   src/wal.cpp
+  src/wire_protocol.cpp
 )
 
 target_include_directories(reltran_core
@@ -198,6 +199,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/version_reclamation_test.cpp
     tests/version_test.cpp
     tests/wal_test.cpp
+    tests/wire_protocol_test.cpp
   )
 
   target_link_libraries(reltran_tests

@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P6-M2)
+- Implemented original versioned binary wire protocol (`wire_protocol.hpp`, `wire_protocol.cpp`) with 20-byte big-endian frame headers, incremental `FrameDecoder` (pre-allocation length bounds), typed `Value`/`NULL` encoding, sanitized error responses, and reserved prepared-statement/cancellation/admin message types.
+- Added `tests/wire_protocol_test.cpp` (round-trips, coalesced/split frames, malformed-input fuzzing, and real TCP socket framing) and `docs/WIRE_PROTOCOL.md`.
+
 ### Added (P6-M1)
 - Implemented standalone `reltran_server` executable and event-driven nonblocking `TcpServer` (`net_socket.hpp/.cpp`, `tcp_server.hpp/.cpp`) using `kqueue` on macOS and `epoll` on Linux.
 - Added RAII `SocketHandle`, IPv4/IPv6 loopback-only default listener with ephemeral port support, bounded per-connection input/output buffers, connection limits, idle & handshake timeouts, graceful `SIGINT`/`SIGTERM` shutdown, `tests/tcp_server_test.cpp`, and `docs/SERVER_GUIDE.md`.
