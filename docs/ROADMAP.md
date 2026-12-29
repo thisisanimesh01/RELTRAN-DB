@@ -61,4 +61,4 @@ Seven phases, 47 milestones.
 - [x] **P7-M5**: Cross-platform compatibility
 - [x] **P7-M6**: Docker, documentation and demonstrations
 - [x] **P7-M7**: Independent final release audit
-- [ ] **P7-M8**: GitHub release and placement readiness
+- [x] **P7-M8**: GitHub release and placement readiness
