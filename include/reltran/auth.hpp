@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -62,6 +63,7 @@ class AuthManager {
                         std::string_view new_password);
   [[nodiscard]] Result<std::vector<std::pair<std::string, UserRole>>> ListUsers(
       UserRole actor_role) const;
+  [[nodiscard]] std::optional<UserRole> GetUserRole(std::string_view username) const;
 
   [[nodiscard]] Result<UserRole> Authenticate(std::string_view username,
                                               std::string_view password,

@@ -176,5 +176,72 @@ TEST_F(AuthTest, EnforcesRoleAuthorizationOverTcpWireProtocol) {
   ASSERT_TRUE(db->Close().ok());
 }
 
+TEST_F(AuthTest, RejectsSymlinkAndCorruptCredentialRecords) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "reltran_auth_hardening_test";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+
+  const fs::path real_file = dir / "real.users";
+  const fs::path sym_file = dir / "sym.users";
+  {
+    std::ofstream ofs(real_file);
+    ofs << "admin:admin:100000:000102030405060708090a0b0c0d0e0f:"
+           "000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f\n";
+  }
+  fs::create_symlink(real_file, sym_file);
+
+  AuthManager sym_mgr(sym_file);
+  EXPECT_FALSE(sym_mgr.Load().ok());
+
+  // Duplicate username rejection
+  const fs::path dup_file = dir / "dup.users";
+  {
+    std::ofstream ofs(dup_file);
+    ofs << "admin:admin:100000:000102030405060708090a0b0c0d0e0f:"
+           "000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f\n"
+        << "admin:read_only:100000:000102030405060708090a0b0c0d0e0f:"
+           "000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f\n";
+  }
+  AuthManager dup_mgr(dup_file);
+  EXPECT_FALSE(dup_mgr.Load().ok());
+
+  // Out-of-bounds iteration count
+  const fs::path iter_file = dir / "iter.users";
+  {
+    std::ofstream ofs(iter_file);
+    ofs << "admin:admin:10:000102030405060708090a0b0c0d0e0f:"
+           "000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f\n";
+  }
+  AuthManager iter_mgr(iter_file);
+  EXPECT_FALSE(iter_mgr.Load().ok());
+
+  fs::remove_all(dir);
+}
+
+TEST_F(AuthTest, ReconnectCannotBypassAccountOrPeerThrottling) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "reltran_auth_throttle_test";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+
+  AuthConfig cfg;
+  cfg.pbkdf2_iterations = 10000U;
+  cfg.max_failed_attempts = 3U;
+  cfg.lockout_duration = std::chrono::milliseconds(5000);
+  AuthManager mgr(dir / "users.db", cfg);
+  ASSERT_TRUE(mgr.InitializeAdmin("admin", "AdminPass!123").ok());
+
+  // Failed attempts across different client keys still trigger account-level throttle.
+  EXPECT_FALSE(mgr.Authenticate("admin", "wrong1", "conn-1").ok());
+  EXPECT_FALSE(mgr.Authenticate("admin", "wrong2", "conn-2").ok());
+  EXPECT_FALSE(mgr.Authenticate("admin", "wrong3", "conn-3").ok());
+  auto blocked = mgr.Authenticate("admin", "AdminPass!123", "conn-4");
+  EXPECT_FALSE(blocked.ok());
+  EXPECT_EQ(blocked.error().code(), ErrorCode::kResourceExhausted);
+
+  fs::remove_all(dir);
+}
+
 }  // namespace
 }  // namespace reltran::auth

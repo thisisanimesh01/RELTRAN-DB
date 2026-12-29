@@ -28,6 +28,8 @@ class SocketHandle {
   void Close() noexcept;
 
   [[nodiscard]] Result<std::uint16_t> LocalPort() const;
+  [[nodiscard]] Result<std::string> PeerAddress() const;
+  [[nodiscard]] bool IsPeerLoopback() const;
 
   [[nodiscard]] static Result<SocketHandle> ListenTcp(const std::string& bind_addr,
                                                       std::uint16_t port,

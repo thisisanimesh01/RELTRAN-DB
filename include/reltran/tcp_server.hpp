@@ -85,6 +85,7 @@ class TcpServer {
   [[nodiscard]] std::size_t ActiveConnectionCount() const noexcept {
     return active_connections_.load(std::memory_order_acquire);
   }
+  [[nodiscard]] std::string PeerAddress(ConnectionId conn_id) const;
   [[nodiscard]] std::uint64_t TotalAcceptedConnections() const noexcept {
     return total_accepted_.load(std::memory_order_acquire);
   }
@@ -146,6 +147,8 @@ class TcpServer {
 
   std::unordered_map<ConnectionId, std::unique_ptr<Connection>> conns_;
   std::unordered_map<int, ConnectionId> fd_to_conn_;
+  mutable std::mutex peer_mu_;
+  std::unordered_map<ConnectionId, std::string> peer_addrs_;
 
   std::mutex ctrl_mutex_;
   std::queue<ControlCommand> ctrl_queue_;
