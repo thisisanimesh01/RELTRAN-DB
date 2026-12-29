@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <shared_mutex>
 #include <string>
@@ -61,6 +62,9 @@ class Session {
 
   [[nodiscard]] Result<ExecutionResult> Execute(std::string_view sql);
   [[nodiscard]] Result<std::vector<ExecutionResult>> ExecuteScript(std::string_view sql);
+  [[nodiscard]] Result<std::vector<ExecutionResult>> ExecuteScriptAuthorized(
+      std::string_view sql,
+      const std::function<Status(const BoundStatement&)>& authorizer);
 
   [[nodiscard]] bool HasActiveTransaction() const noexcept { return active_txn_ != nullptr; }
   [[nodiscard]] std::shared_ptr<TransactionContext> ActiveTransaction() const noexcept {
@@ -94,6 +98,9 @@ class Database {
 
   [[nodiscard]] Result<ExecutionResult> Execute(std::string_view sql);
   [[nodiscard]] Result<std::vector<ExecutionResult>> ExecuteScript(std::string_view sql);
+  [[nodiscard]] Result<std::vector<ExecutionResult>> ExecuteScriptAuthorized(
+      std::string_view sql,
+      const std::function<Status(const BoundStatement&)>& authorizer);
 
   Status Flush();
   Status Checkpoint();

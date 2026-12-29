@@ -32,6 +32,7 @@ struct ServerConfig {
   std::size_t max_output_buffer_bytes{4ULL * 1024ULL * 1024ULL};
   std::chrono::milliseconds idle_timeout{30000};
   std::chrono::milliseconds handshake_timeout{5000};
+  std::chrono::milliseconds session_lifetime{3600000};
   std::size_t worker_threads{4};
   std::size_t max_work_queue_size{512};
 

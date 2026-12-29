@@ -84,6 +84,12 @@ Result<ExecutionResult> Session::Execute(std::string_view sql) {
 }
 
 Result<std::vector<ExecutionResult>> Session::ExecuteScript(std::string_view sql) {
+  return ExecuteScriptAuthorized(sql, {});
+}
+
+Result<std::vector<ExecutionResult>> Session::ExecuteScriptAuthorized(
+    std::string_view sql,
+    const std::function<Status(const BoundStatement&)>& authorizer) {
   auto db = impl_.lock();
   if (!db || db->closed.load(std::memory_order_acquire)) {
     return Result<std::vector<ExecutionResult>>::Err(ErrorCode::kInvalidArgument,
@@ -101,6 +107,11 @@ Result<std::vector<ExecutionResult>> Session::ExecuteScript(std::string_view sql
   for (const auto& stmt : stmts_res.value()) {
     auto bound_res = BindStatement(*stmt, db->engine->GetCatalog());
     if (!bound_res.ok()) return bound_res.error();
+    if (authorizer) {
+      if (const Status auth_s = authorizer(*bound_res.value()); !auth_s.ok()) {
+        return auth_s.error();
+      }
+    }
     auto exec_res = ExecuteBound(*bound_res.value(), *db);
     if (!exec_res.ok()) return exec_res.error();
     results.push_back(std::move(exec_res.value()));

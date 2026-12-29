@@ -48,8 +48,8 @@ Seven phases, 47 milestones.
 - [x] **P6-M1**: Asynchronous TCP server
 - [x] **P6-M2**: Client-server communication protocol
 - [x] **P6-M3**: Sessions and worker thread pools
-- [ ] **P6-M4**: Authentication and authorization *(in progress)*
-- [ ] **P6-M5**: SQL CLI and C++ client SDK
+- [x] **P6-M4**: Authentication and authorization
+- [ ] **P6-M5**: SQL CLI and C++ client SDK *(in progress)*
 - [ ] **P6-M6**: Prepared statements
 - [ ] **P6-M7**: Observability and load testing
 

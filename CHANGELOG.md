@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P6-M4)
+- Implemented `AuthManager` (`auth.hpp`, `auth.cpp`) using OpenSSL `libcrypto` PBKDF2-HMAC-SHA256 (`100,000` iterations), 16-byte CSPRNG salts, `CRYPTO_memcmp` constant-time verification, `0600` atomic credential persistence, brute-force throttling, and `admin`/`read_write`/`read_only` roles.
+- Enforced centralized bound-AST authorization (`AuthorizeBoundStatement` via `Session::ExecuteScriptAuthorized`), session lifetime expiration, and strict loopback-only binding in `ServerConfig::Validate()`.
+- Added `--users` and `--init-admin` to `reltran_server`, `tests/auth_test.cpp`, `docs/AUTHENTICATION.md`, and `SECURITY.md`.
+
 ### Added (P6-M3)
 - Implemented `DatabaseServer` (`db_server.hpp`, `db_server.cpp`) integrating `TcpServer` and `WireProtocol` with `sql::Database` via independent per-connection `sql::Session`s, per-connection request serialization, bounded worker thread pool, bounded work queue, disconnect transaction rollback/lock cleanup, and race-free `ServerMetricsSnapshot`.
 - Wired `reltran_server` (`src/server_main.cpp`) to `DatabaseServer` and added `tests/db_server_test.cpp`.

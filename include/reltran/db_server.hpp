@@ -1,10 +1,12 @@
 #pragma once
 
+#include "reltran/auth.hpp"
 #include "reltran/database.hpp"
 #include "reltran/tcp_server.hpp"
 #include "reltran/wire_protocol.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -25,13 +27,16 @@ struct ServerMetricsSnapshot {
   std::uint64_t completed_requests{0};
   std::uint64_t failed_requests{0};
   std::uint64_t rejected_overload{0};
+  std::uint64_t auth_failures{0};
 };
 
 /// Integrates TcpServer and WireProtocol with sql::Database via per-connection
 /// independent sql::Session objects and a bounded worker thread pool.
 class DatabaseServer {
  public:
-  DatabaseServer(std::shared_ptr<sql::Database> db, ServerConfig config);
+  DatabaseServer(std::shared_ptr<sql::Database> db,
+                 ServerConfig config,
+                 std::shared_ptr<auth::AuthManager> auth_mgr = nullptr);
   ~DatabaseServer();
 
   DatabaseServer(const DatabaseServer&) = delete;
@@ -53,6 +58,9 @@ class DatabaseServer {
     bool worker_scheduled{false};
     bool handshake_done{false};
     bool authenticated{false};
+    auth::UserRole role{auth::UserRole::kReadOnly};
+    std::string username;
+    std::chrono::steady_clock::time_point auth_time{};
     std::atomic<bool> disconnected{false};
   };
 
@@ -70,6 +78,7 @@ class DatabaseServer {
 
   std::shared_ptr<sql::Database> db_;
   ServerConfig config_;
+  std::shared_ptr<auth::AuthManager> auth_mgr_;
   FrameDecoder decoder_;
   TcpServer tcp_server_;
 

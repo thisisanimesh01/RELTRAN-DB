@@ -24,10 +24,10 @@ Status ServerConfig::Validate() const {
   if (bind_address.empty()) {
     return Status::Err(ErrorCode::kInvalidArgument, "bind_address must not be empty");
   }
-  if (!allow_non_loopback && !IsLoopbackAddress(bind_address)) {
+  if (!IsLoopbackAddress(bind_address)) {
     return Status::Err(
         ErrorCode::kInvalidArgument,
-        "non-loopback bind_address rejected unless allow_non_loopback is enabled");
+        "non-loopback bind_address rejected: TLS is not enabled, loopback-only enforced");
   }
   if (max_connections == 0) {
     return Status::Err(ErrorCode::kInvalidArgument, "max_connections must be > 0");

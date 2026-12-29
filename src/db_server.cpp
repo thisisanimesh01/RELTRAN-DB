@@ -10,9 +10,12 @@ namespace {
 constexpr std::size_t kMaxPendingPerSession = 64U;
 }  // namespace
 
-DatabaseServer::DatabaseServer(std::shared_ptr<sql::Database> db, ServerConfig config)
+DatabaseServer::DatabaseServer(std::shared_ptr<sql::Database> db,
+                               ServerConfig config,
+                               std::shared_ptr<auth::AuthManager> auth_mgr)
     : db_(std::move(db)),
       config_(std::move(config)),
+      auth_mgr_(std::move(auth_mgr)),
       decoder_(static_cast<std::uint32_t>(config_.max_input_buffer_bytes)),
       tcp_server_(
           config_,
@@ -83,6 +86,7 @@ ServerMetricsSnapshot DatabaseServer::Metrics() const noexcept {
   snap.completed_requests = completed_requests_.load(std::memory_order_acquire);
   snap.failed_requests = failed_requests_.load(std::memory_order_acquire);
   snap.rejected_overload = rejected_overload_.load(std::memory_order_acquire);
+  snap.auth_failures = auth_mgr_ != nullptr ? auth_mgr_->FailedAuthCount() : 0U;
   return snap;
 }
 
@@ -267,13 +271,54 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
     return;
   }
 
+  if (frame.header.type == WireMessageType::kAuthReq) {
+    auto areq = DecodeAuthReq(frame.payload);
+    if (!areq.ok()) {
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      SendError(cid, req_id, areq.error().code(), areq.error().message());
+      return;
+    }
+    if (auth_mgr_ == nullptr) {
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      const auto resp = EncodeAuthResp(
+          AuthRespPayload{false, "", "authentication store not configured on server"});
+      SendFrame(cid, WireMessageType::kAuthResp, req_id, resp);
+      return;
+    }
+    auto auth_res = auth_mgr_->Authenticate(
+        areq.value().username, areq.value().password, std::to_string(cid));
+    if (!auth_res.ok()) {
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      const auto resp =
+          EncodeAuthResp(AuthRespPayload{false, "", auth_res.error().message()});
+      SendFrame(cid, WireMessageType::kAuthResp, req_id, resp);
+      return;
+    }
+    session->authenticated = true;
+    session->role = auth_res.value();
+    session->username = areq.value().username;
+    session->auth_time = std::chrono::steady_clock::now();
+    const auto resp = EncodeAuthResp(AuthRespPayload{
+        true, std::string(auth::RoleToString(session->role)), "authenticated"});
+    SendFrame(cid, WireMessageType::kAuthResp, req_id, resp);
+    completed_requests_.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+
   if (frame.header.type == WireMessageType::kQueryReq) {
     if (!session->authenticated && !config_.allow_unauthenticated_local_dev) {
       failed_requests_.fetch_add(1, std::memory_order_relaxed);
       SendError(cid,
                 req_id,
                 ErrorCode::kInvalidArgument,
-                "authentication required (or enable --allow-unauthenticated-local-dev)");
+                "authentication required");
+      return;
+    }
+    if (session->authenticated && config_.session_lifetime.count() > 0 &&
+        (std::chrono::steady_clock::now() - session->auth_time) > config_.session_lifetime) {
+      session->authenticated = false;
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      SendError(cid, req_id, ErrorCode::kInvalidArgument, "session expired; re-authenticate");
       return;
     }
     if (db_->IsFailedClosed()) {
@@ -288,7 +333,12 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
       return;
     }
 
-    auto exec_res = session->sql_session->ExecuteScript(qreq.value().sql);
+    const auth::UserRole effective_role =
+        session->authenticated ? session->role : auth::UserRole::kAdmin;
+    auto exec_res = session->sql_session->ExecuteScriptAuthorized(
+        qreq.value().sql, [effective_role](const sql::BoundStatement& bound) {
+          return auth::AuthorizeBoundStatement(effective_role, bound);
+        });
     if (!exec_res.ok()) {
       failed_requests_.fetch_add(1, std::memory_order_relaxed);
       SendError(cid, req_id, exec_res.error().code(), exec_res.error().message());
