@@ -73,6 +73,7 @@ add_library(reltran_core STATIC
   src/lock_manager.cpp
   src/logger.cpp
   src/lru_k_replacer.cpp
+  src/net_socket.cpp
   src/page.cpp
   src/page_manager.cpp
   src/query_executor.cpp
@@ -87,6 +88,7 @@ add_library(reltran_core STATIC
   src/sql_parser.cpp
   src/sql_types.cpp
   src/storage_engine.cpp
+  src/tcp_server.cpp
   src/transaction_manager.cpp
   src/version.cpp
   src/version_store.cpp
@@ -111,6 +113,15 @@ add_executable(reltran_cli
 set_target_properties(reltran_cli PROPERTIES OUTPUT_NAME reltran)
 
 target_link_libraries(reltran_cli
+  PRIVATE
+    reltran_core
+)
+
+add_executable(reltran_server
+  src/server_main.cpp
+)
+
+target_link_libraries(reltran_server
   PRIVATE
     reltran_core
 )
@@ -182,6 +193,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/sql_optimizer_test.cpp
     tests/sql_parser_test.cpp
     tests/storage_integration_test.cpp
+    tests/tcp_server_test.cpp
     tests/txn_lifecycle_test.cpp
     tests/version_reclamation_test.cpp
     tests/version_test.cpp
