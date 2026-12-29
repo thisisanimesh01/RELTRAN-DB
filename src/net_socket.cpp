@@ -85,6 +85,53 @@ Result<std::uint16_t> SocketHandle::LocalPort() const {
   return Result<std::uint16_t>::Err(ErrorCode::kInvalidArgument, "unsupported address family");
 }
 
+Result<std::string> SocketHandle::PeerAddress() const {
+  if (fd_ < 0) {
+    return Result<std::string>::Err(ErrorCode::kInvalidArgument, "socket is closed");
+  }
+  sockaddr_storage ss{};
+  socklen_t len = sizeof(ss);
+  if (::getpeername(fd_, reinterpret_cast<sockaddr*>(&ss), &len) != 0) {
+    return MakeSockErrno(errno, "getpeername failed").error();
+  }
+  char buf[INET6_ADDRSTRLEN]{};
+  if (ss.ss_family == AF_INET) {
+    const auto* sin = reinterpret_cast<const sockaddr_in*>(&ss);
+    if (::inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf)) != nullptr) {
+      return std::string(buf);
+    }
+  } else if (ss.ss_family == AF_INET6) {
+    const auto* sin6 = reinterpret_cast<const sockaddr_in6*>(&ss);
+    if (::inet_ntop(AF_INET6, &sin6->sin6_addr, buf, sizeof(buf)) != nullptr) {
+      return std::string(buf);
+    }
+  }
+  return Result<std::string>::Err(ErrorCode::kInvalidArgument, "unsupported peer address family");
+}
+
+bool SocketHandle::IsPeerLoopback() const {
+  if (fd_ < 0) return false;
+  sockaddr_storage ss{};
+  socklen_t len = sizeof(ss);
+  if (::getpeername(fd_, reinterpret_cast<sockaddr*>(&ss), &len) != 0) {
+    return false;
+  }
+  if (ss.ss_family == AF_INET) {
+    const auto* sin = reinterpret_cast<const sockaddr_in*>(&ss);
+    const std::uint32_t addr = ntohl(sin->sin_addr.s_addr);
+    return (addr >> 24U) == 127U;  // 127.0.0.0/8
+  }
+  if (ss.ss_family == AF_INET6) {
+    const auto* sin6 = reinterpret_cast<const sockaddr_in6*>(&ss);
+    if (IN6_IS_ADDR_LOOPBACK(&sin6->sin6_addr)) return true;
+    if (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr)) {
+      return sin6->sin6_addr.s6_addr[12] == 127U;
+    }
+    return false;
+  }
+  return false;
+}
+
 Result<SocketHandle> SocketHandle::ListenTcp(const std::string& bind_addr,
                                              std::uint16_t port,
                                              int backlog) {

@@ -22,6 +22,9 @@ namespace {
 constexpr std::size_t kSaltBytes = 16U;
 constexpr std::size_t kHashBytes = 32U;
 constexpr std::size_t kMinPasswordLen = 8U;
+constexpr std::uint32_t kMinPbkdf2Iterations = 10000U;
+constexpr std::uint32_t kMaxPbkdf2Iterations = 10000000U;
+constexpr std::size_t kMaxThrottleEntries = 4096U;
 
 Status ValidateUsername(std::string_view name) {
   if (name.empty() || name.size() > 64U) {
@@ -99,6 +102,10 @@ AuthManager::AuthManager(std::filesystem::path store_path, AuthConfig config)
 Status AuthManager::Load() {
   std::lock_guard<std::mutex> lk(mu_);
   std::error_code ec;
+  if (std::filesystem::is_symlink(store_path_, ec)) {
+    return Status::Err(ErrorCode::kInvalidArgument,
+                       "refusing to load credential store from symlink");
+  }
   if (!std::filesystem::exists(store_path_, ec)) {
     return Status::Ok();
   }
@@ -111,6 +118,9 @@ Status AuthManager::Load() {
   std::string line;
   while (std::getline(ifs, line)) {
     if (line.empty() || line[0] == '#') continue;
+    if (line.size() > 4096U) {
+      return Status::Err(ErrorCode::kCorruptedData, "credential record exceeds maximum length");
+    }
     std::istringstream iss(line);
     std::string uname;
     std::string role_str;
@@ -122,18 +132,31 @@ Status AuthManager::Load() {
         !std::getline(iss, hash_hex)) {
       return Status::Err(ErrorCode::kCorruptedData, "malformed credential record");
     }
+    if (const Status us = ValidateUsername(uname); !us.ok()) {
+      return Status::Err(ErrorCode::kCorruptedData, "invalid username in credential store");
+    }
+    if (loaded.contains(uname)) {
+      return Status::Err(ErrorCode::kCorruptedData, "duplicate username in credential store");
+    }
     auto role_res = ParseRole(role_str);
     if (!role_res.ok()) return Status(role_res.error());
     auto salt_res = HexDecode(salt_hex);
     if (!salt_res.ok()) return Status(salt_res.error());
     auto hash_res = HexDecode(hash_hex);
     if (!hash_res.ok()) return Status(hash_res.error());
+    if (salt_res.value().size() != kSaltBytes || hash_res.value().size() != kHashBytes) {
+      return Status::Err(ErrorCode::kCorruptedData, "invalid salt or hash length in credential store");
+    }
 
     UserRecord rec;
     rec.username = std::move(uname);
     rec.role = role_res.value();
     try {
-      rec.iterations = static_cast<std::uint32_t>(std::stoul(iter_str));
+      const unsigned long iters = std::stoul(iter_str);
+      if (iters < kMinPbkdf2Iterations || iters > kMaxPbkdf2Iterations) {
+        return Status::Err(ErrorCode::kCorruptedData, "PBKDF2 iteration count out of bounds");
+      }
+      rec.iterations = static_cast<std::uint32_t>(iters);
     } catch (...) {
       return Status::Err(ErrorCode::kCorruptedData, "invalid PBKDF2 iteration count");
     }
@@ -146,12 +169,23 @@ Status AuthManager::Load() {
 }
 
 Status AuthManager::PersistLocked() const {
+  std::error_code ec;
+  if (std::filesystem::is_symlink(store_path_, ec)) {
+    return Status::Err(ErrorCode::kInvalidArgument,
+                       "refusing to overwrite symlink credential store");
+  }
   if (store_path_.has_parent_path()) {
-    std::error_code ec;
     std::filesystem::create_directories(store_path_.parent_path(), ec);
+    if (ec) {
+      return Status::Err(ErrorCode::kIoError, "failed to create credential store directory");
+    }
   }
   std::filesystem::path tmp = store_path_;
   tmp += ".tmp";
+  if (std::filesystem::is_symlink(tmp, ec)) {
+    return Status::Err(ErrorCode::kInvalidArgument, "refusing to use symlink temp credential file");
+  }
+  std::filesystem::remove(tmp, ec);
 
   std::ostringstream oss;
   oss << "# RelTran-DB credential store v1\n";
@@ -161,32 +195,45 @@ Status AuthManager::PersistLocked() const {
   }
   const std::string body = oss.str();
 
-  const int fd = ::open(tmp.c_str(), O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600);
+  const int fd =
+      ::open(tmp.c_str(), O_CREAT | O_WRONLY | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
   if (fd < 0) {
     return Status::Err(ErrorCode::kIoError, "failed to create temporary credential file");
   }
-  (void)::fchmod(fd, 0600);
+  if (::fchmod(fd, 0600) != 0) {
+    ::close(fd);
+    std::filesystem::remove(tmp, ec);
+    return Status::Err(ErrorCode::kIoError, "failed to set permissions on credential file");
+  }
   std::size_t off = 0;
   while (off < body.size()) {
     const ssize_t n = ::write(fd, body.data() + off, body.size() - off);
     if (n < 0) {
+      if (errno == EINTR) continue;
       ::close(fd);
-      std::error_code ec;
       std::filesystem::remove(tmp, ec);
       return Status::Err(ErrorCode::kIoError, "failed writing credential file");
     }
     off += static_cast<std::size_t>(n);
   }
-  (void)::fsync(fd);
-  ::close(fd);
+  if (::fsync(fd) != 0) {
+    ::close(fd);
+    std::filesystem::remove(tmp, ec);
+    return Status::Err(ErrorCode::kIoError, "failed syncing credential file");
+  }
+  if (::close(fd) != 0) {
+    std::filesystem::remove(tmp, ec);
+    return Status::Err(ErrorCode::kIoError, "failed closing credential file");
+  }
 
-  std::error_code ec;
   std::filesystem::rename(tmp, store_path_, ec);
   if (ec) {
     std::filesystem::remove(tmp, ec);
     return Status::Err(ErrorCode::kIoError, "failed renaming credential file");
   }
-  (void)::chmod(store_path_.c_str(), 0600);
+  if (::chmod(store_path_.c_str(), 0600) != 0) {
+    return Status::Err(ErrorCode::kIoError, "failed setting permissions on credential file");
+  }
   return FileHandle::SyncParentDirectory(store_path_);
 }
 
@@ -263,8 +310,13 @@ Status AuthManager::CreateUser(UserRole actor_role,
   }
   auto rec_res = MakeUserRecord(username, password, new_role);
   if (!rec_res.ok()) return Status(rec_res.error());
-  users_.emplace(rec_res.value().username, std::move(rec_res.value()));
-  return PersistLocked();
+  const std::string key = rec_res.value().username;
+  users_.emplace(key, std::move(rec_res.value()));
+  const Status ps = PersistLocked();
+  if (!ps.ok()) {
+    users_.erase(key);
+  }
+  return ps;
 }
 
 Status AuthManager::DropUser(UserRole actor_role, std::string_view username) {
@@ -285,8 +337,14 @@ Status AuthManager::DropUser(UserRole actor_role, std::string_view username) {
       return Status::Err(ErrorCode::kInvalidArgument, "cannot drop the last admin user");
     }
   }
+  UserRecord backup = std::move(it->second);
+  const std::string key = it->first;
   users_.erase(it);
-  return PersistLocked();
+  const Status ps = PersistLocked();
+  if (!ps.ok()) {
+    users_.emplace(key, std::move(backup));
+  }
+  return ps;
 }
 
 Status AuthManager::RotatePassword(UserRole actor_role,
@@ -304,8 +362,13 @@ Status AuthManager::RotatePassword(UserRole actor_role,
   }
   auto rec_res = MakeUserRecord(target_username, new_password, it->second.role);
   if (!rec_res.ok()) return Status(rec_res.error());
+  UserRecord backup = std::move(it->second);
   it->second = std::move(rec_res.value());
-  return PersistLocked();
+  const Status ps = PersistLocked();
+  if (!ps.ok()) {
+    it->second = std::move(backup);
+  }
+  return ps;
 }
 
 Result<std::vector<std::pair<std::string, UserRole>>> AuthManager::ListUsers(
@@ -323,34 +386,74 @@ Result<std::vector<std::pair<std::string, UserRole>>> AuthManager::ListUsers(
   return out;
 }
 
+std::optional<UserRole> AuthManager::GetUserRole(std::string_view username) const {
+  std::lock_guard<std::mutex> lk(mu_);
+  auto it = users_.find(std::string(username));
+  if (it == users_.end()) return std::nullopt;
+  return it->second.role;
+}
+
 Result<UserRole> AuthManager::Authenticate(std::string_view username,
                                            std::string_view password,
                                            std::string_view client_key) {
+  if (username.empty() || username.size() > 64U || password.size() > 1024U) {
+    std::lock_guard<std::mutex> lk(mu_);
+    ++failed_auth_count_;
+    return Result<UserRole>::Err(ErrorCode::kInvalidArgument, "invalid username or password");
+  }
   std::lock_guard<std::mutex> lk(mu_);
   const auto now = std::chrono::steady_clock::now();
-  const std::string tkey = std::string(client_key) + ":" + std::string(username);
-  auto& ts = throttles_[tkey];
-  if (ts.failures >= config_.max_failed_attempts && now < ts.locked_until) {
+
+  // Bound throttle map memory growth by pruning expired entries and oldest entries if full.
+  if (throttles_.size() >= kMaxThrottleEntries) {
+    for (auto it = throttles_.begin(); it != throttles_.end();) {
+      if (it->second.failures < config_.max_failed_attempts || now >= it->second.locked_until) {
+        it = throttles_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (throttles_.size() >= kMaxThrottleEntries && !throttles_.empty()) {
+      throttles_.erase(throttles_.begin());
+    }
+  }
+
+  const std::string acct_key = "acct:" + std::string(username);
+  const std::string peer_key = "peer:" + std::string(client_key);
+
+  auto is_locked = [&](const std::string& k) -> bool {
+    auto it = throttles_.find(k);
+    if (it == throttles_.end()) return false;
+    if (it->second.failures >= config_.max_failed_attempts) {
+      if (now < it->second.locked_until) return true;
+      it->second.failures = 0;
+    }
+    return false;
+  };
+
+  if (is_locked(acct_key) || is_locked(peer_key)) {
     ++failed_auth_count_;
     return Result<UserRole>::Err(ErrorCode::kResourceExhausted,
                                  "authentication temporarily throttled due to failed attempts");
   }
-  if (now >= ts.locked_until && ts.failures >= config_.max_failed_attempts) {
-    ts.failures = 0;
-  }
 
   auto it = users_.find(std::string(username));
   if (it == users_.end() || !VerifyPassword(it->second, password)) {
-    ++ts.failures;
     ++failed_auth_count_;
-    if (ts.failures >= config_.max_failed_attempts) {
-      ts.locked_until = now + config_.lockout_duration;
-    }
+    auto record_fail = [&](const std::string& k) {
+      auto& ts = throttles_[k];
+      ++ts.failures;
+      if (ts.failures >= config_.max_failed_attempts) {
+        ts.locked_until = now + config_.lockout_duration;
+      }
+    };
+    record_fail(acct_key);
+    record_fail(peer_key);
     return Result<UserRole>::Err(ErrorCode::kInvalidArgument, "invalid username or password");
   }
 
-  ts.failures = 0;
-  ts.locked_until = {};
+  throttles_.erase(acct_key);
+  throttles_.erase(peer_key);
   return it->second.role;
 }
 

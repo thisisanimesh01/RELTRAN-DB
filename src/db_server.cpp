@@ -252,31 +252,90 @@ void DatabaseServer::WorkerLoop() {
       work_queue_.pop_front();
     }
 
-    while (true) {
-      if (stopping_.load(std::memory_order_acquire) ||
-          session->disconnected.load(std::memory_order_acquire)) {
+    if (stopping_.load(std::memory_order_acquire) ||
+        session->disconnected.load(std::memory_order_acquire)) {
+      std::lock_guard<std::mutex> slk(session->mu);
+      session->pending_frames.clear();
+      session->worker_scheduled = false;
+      continue;
+    }
+
+    WireFrame frame;
+    bool has_more = false;
+    {
+      std::lock_guard<std::mutex> slk(session->mu);
+      if (session->pending_frames.empty()) {
+        session->worker_scheduled = false;
+        continue;
+      }
+      frame = std::move(session->pending_frames.front());
+      session->pending_frames.pop_front();
+      has_more = !session->pending_frames.empty();
+      if (!has_more) {
+        session->worker_scheduled = false;
+      }
+    }
+
+    active_requests_.fetch_add(1, std::memory_order_relaxed);
+    ProcessSessionFrame(session, frame);
+    active_requests_.fetch_sub(1, std::memory_order_relaxed);
+
+    if (has_more) {
+      std::lock_guard<std::mutex> qlk(queue_mu_);
+      if (!stopping_.load(std::memory_order_acquire) &&
+          !session->disconnected.load(std::memory_order_acquire)) {
+        work_queue_.push_back(std::move(session));
+        queue_cv_.notify_one();
+      } else {
         std::lock_guard<std::mutex> slk(session->mu);
         session->pending_frames.clear();
         session->worker_scheduled = false;
-        break;
       }
-
-      WireFrame frame;
-      {
-        std::lock_guard<std::mutex> slk(session->mu);
-        if (session->pending_frames.empty()) {
-          session->worker_scheduled = false;
-          break;
-        }
-        frame = std::move(session->pending_frames.front());
-        session->pending_frames.pop_front();
-      }
-
-      active_requests_.fetch_add(1, std::memory_order_relaxed);
-      ProcessSessionFrame(session, frame);
-      active_requests_.fetch_sub(1, std::memory_order_relaxed);
     }
   }
+}
+
+bool DatabaseServer::AuthorizeSession(const std::shared_ptr<ClientSession>& session,
+                                      ConnectionId cid,
+                                      std::uint64_t req_id,
+                                      bool require_admin,
+                                      auth::UserRole& effective_role) {
+  if (!session->authenticated && !config_.allow_unauthenticated_local_dev) {
+    failed_requests_.fetch_add(1, std::memory_order_relaxed);
+    SendError(cid, req_id, ErrorCode::kInvalidArgument, "authentication required");
+    return false;
+  }
+  if (session->authenticated && config_.session_lifetime.count() > 0 &&
+      (std::chrono::steady_clock::now() - session->auth_time) > config_.session_lifetime) {
+    session->authenticated = false;
+    session->username.clear();
+    failed_requests_.fetch_add(1, std::memory_order_relaxed);
+    SendError(cid, req_id, ErrorCode::kInvalidArgument, "session expired; re-authenticate");
+    return false;
+  }
+  if (session->authenticated && auth_mgr_ != nullptr) {
+    const auto live_role = auth_mgr_->GetUserRole(session->username);
+    if (!live_role.has_value()) {
+      session->authenticated = false;
+      session->username.clear();
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      SendError(cid, req_id, ErrorCode::kInvalidArgument, "user account revoked");
+      return false;
+    }
+    session->role = *live_role;
+  }
+  effective_role = session->authenticated ? session->role : auth::UserRole::kAdmin;
+  if (require_admin && effective_role != auth::UserRole::kAdmin) {
+    failed_requests_.fetch_add(1, std::memory_order_relaxed);
+    SendError(cid, req_id, ErrorCode::kInvalidArgument, "permission denied: admin role required");
+    return false;
+  }
+  if (db_->IsFailedClosed()) {
+    failed_requests_.fetch_add(1, std::memory_order_relaxed);
+    SendError(cid, req_id, ErrorCode::kIoError, "database is in fail-closed state");
+    return false;
+  }
+  return true;
 }
 
 void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& session,
@@ -315,6 +374,14 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
   }
 
   if (frame.header.type == WireMessageType::kAuthReq) {
+    if (session->authenticated) {
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      SendError(cid,
+                req_id,
+                ErrorCode::kInvalidArgument,
+                "reauthentication not permitted; open a new connection to switch identity");
+      return;
+    }
     auto areq = DecodeAuthReq(frame.payload);
     if (!areq.ok()) {
       failed_requests_.fetch_add(1, std::memory_order_relaxed);
@@ -329,7 +396,7 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
       return;
     }
     auto auth_res = auth_mgr_->Authenticate(
-        areq.value().username, areq.value().password, std::to_string(cid));
+        areq.value().username, areq.value().password, tcp_server_.PeerAddress(cid));
     if (!auth_res.ok()) {
       failed_requests_.fetch_add(1, std::memory_order_relaxed);
       const auto resp =
@@ -349,24 +416,8 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
   }
 
   if (frame.header.type == WireMessageType::kQueryReq) {
-    if (!session->authenticated && !config_.allow_unauthenticated_local_dev) {
-      failed_requests_.fetch_add(1, std::memory_order_relaxed);
-      SendError(cid,
-                req_id,
-                ErrorCode::kInvalidArgument,
-                "authentication required");
-      return;
-    }
-    if (session->authenticated && config_.session_lifetime.count() > 0 &&
-        (std::chrono::steady_clock::now() - session->auth_time) > config_.session_lifetime) {
-      session->authenticated = false;
-      failed_requests_.fetch_add(1, std::memory_order_relaxed);
-      SendError(cid, req_id, ErrorCode::kInvalidArgument, "session expired; re-authenticate");
-      return;
-    }
-    if (db_->IsFailedClosed()) {
-      failed_requests_.fetch_add(1, std::memory_order_relaxed);
-      SendError(cid, req_id, ErrorCode::kIoError, "database is in fail-closed state");
+    auth::UserRole effective_role = auth::UserRole::kReadOnly;
+    if (!AuthorizeSession(session, cid, req_id, false, effective_role)) {
       return;
     }
     auto qreq = DecodeQueryReq(frame.payload);
@@ -377,8 +428,6 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
     }
 
     const auto req_start = std::chrono::steady_clock::now();
-    const auth::UserRole effective_role =
-        session->authenticated ? session->role : auth::UserRole::kAdmin;
     auto exec_res = session->sql_session->ExecuteScriptAuthorized(
         qreq.value().sql, [effective_role](const sql::BoundStatement& bound) {
           return auth::AuthorizeBoundStatement(effective_role, bound);
@@ -417,21 +466,8 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
   if (frame.header.type == WireMessageType::kPrepareReq ||
       frame.header.type == WireMessageType::kExecuteReq ||
       frame.header.type == WireMessageType::kCloseStmtReq) {
-    if (!session->authenticated && !config_.allow_unauthenticated_local_dev) {
-      failed_requests_.fetch_add(1, std::memory_order_relaxed);
-      SendError(cid, req_id, ErrorCode::kInvalidArgument, "authentication required");
-      return;
-    }
-    if (session->authenticated && config_.session_lifetime.count() > 0 &&
-        (std::chrono::steady_clock::now() - session->auth_time) > config_.session_lifetime) {
-      session->authenticated = false;
-      failed_requests_.fetch_add(1, std::memory_order_relaxed);
-      SendError(cid, req_id, ErrorCode::kInvalidArgument, "session expired; re-authenticate");
-      return;
-    }
-    if (db_->IsFailedClosed()) {
-      failed_requests_.fetch_add(1, std::memory_order_relaxed);
-      SendError(cid, req_id, ErrorCode::kIoError, "database is in fail-closed state");
+    auth::UserRole effective_role = auth::UserRole::kReadOnly;
+    if (!AuthorizeSession(session, cid, req_id, false, effective_role)) {
       return;
     }
 
@@ -465,8 +501,6 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
         return;
       }
       const auto req_start = std::chrono::steady_clock::now();
-      const auth::UserRole effective_role =
-          session->authenticated ? session->role : auth::UserRole::kAdmin;
       auto exec_res = session->sql_session->ExecutePrepared(
           ereq.value().statement_id,
           ereq.value().params,
@@ -514,14 +548,8 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
   }
 
   if (frame.header.type == WireMessageType::kAdminStatsReq) {
-    if (!session->authenticated && !config_.allow_unauthenticated_local_dev) {
-      failed_requests_.fetch_add(1, std::memory_order_relaxed);
-      SendError(cid, req_id, ErrorCode::kInvalidArgument, "authentication required");
-      return;
-    }
-    if (session->authenticated && session->role != auth::UserRole::kAdmin) {
-      failed_requests_.fetch_add(1, std::memory_order_relaxed);
-      SendError(cid, req_id, ErrorCode::kInvalidArgument, "permission denied: admin role required");
+    auth::UserRole effective_role = auth::UserRole::kReadOnly;
+    if (!AuthorizeSession(session, cid, req_id, true, effective_role)) {
       return;
     }
     const auto m = Metrics();

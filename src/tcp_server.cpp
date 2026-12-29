@@ -156,10 +156,19 @@ Status TcpServer::Send(ConnectionId conn_id, std::vector<std::byte> data) {
   }
   {
     std::lock_guard<std::mutex> lk(ctrl_mutex_);
+    if (ctrl_queue_.size() >= 4096U) {
+      return Status::Err(ErrorCode::kResourceExhausted, "server control queue saturated");
+    }
     ctrl_queue_.push(ControlCommand{ControlType::kSend, conn_id, std::move(data), true});
   }
   WakeupEventLoop();
   return Status::Ok();
+}
+
+std::string TcpServer::PeerAddress(ConnectionId conn_id) const {
+  std::lock_guard<std::mutex> lk(peer_mu_);
+  auto it = peer_addrs_.find(conn_id);
+  return it != peer_addrs_.end() ? it->second : std::string("unknown");
 }
 
 void TcpServer::MarkHandshakeComplete(ConnectionId conn_id) {
@@ -275,6 +284,11 @@ void TcpServer::AcceptPending() {
 #endif
 
     fd_to_conn_[client_fd] = cid;
+    {
+      auto paddr = conn->socket.PeerAddress();
+      std::lock_guard<std::mutex> plk(peer_mu_);
+      peer_addrs_[cid] = paddr.ok() ? std::move(paddr.value()) : std::string("unknown");
+    }
     conns_[cid] = std::move(conn);
     active_connections_.store(conns_.size(), std::memory_order_release);
     total_accepted_.fetch_add(1, std::memory_order_relaxed);
@@ -414,6 +428,10 @@ void TcpServer::CloseConnImmediate(ConnectionId conn_id) {
 #endif
 
   conns_.erase(it);
+  {
+    std::lock_guard<std::mutex> plk(peer_mu_);
+    peer_addrs_.erase(conn_id);
+  }
   active_connections_.store(conns_.size(), std::memory_order_release);
   if (callbacks_.on_disconnect) {
     callbacks_.on_disconnect(conn_id);

@@ -86,5 +86,79 @@ TEST_F(ClientSdkTest, EndToEndSdkConnectionTransactionsAndRollbackOnDrop) {
   ASSERT_TRUE(db->Close().ok());
 }
 
+TEST_F(ClientSdkTest, RejectsReauthenticationAndRevokedUserOverTcp) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "reltran_sdk_hardening_test";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+
+  auto db_res = sql::Database::Create(dir / "test.db");
+  ASSERT_TRUE(db_res.ok());
+  std::shared_ptr<sql::Database> db = std::move(db_res.value());
+
+  auto auth_mgr = std::make_shared<auth::AuthManager>(dir / "users.db");
+  ASSERT_TRUE(auth_mgr->InitializeAdmin("admin", "AdminPass!1").ok());
+  ASSERT_TRUE(auth_mgr->CreateUser(auth::UserRole::kAdmin, "bob", "BobPass!123",
+                                   auth::UserRole::kReadWrite)
+                  .ok());
+
+  net::ServerConfig scfg;
+  scfg.bind_address = "127.0.0.1";
+  scfg.port = 0;
+  net::DatabaseServer srv(db, scfg, auth_mgr);
+  ASSERT_TRUE(srv.Start().ok());
+
+  // 1. Reauthentication on an already-authenticated connection is rejected.
+  {
+    auto c = net::SocketHandle::ConnectTcp("127.0.0.1", srv.BoundPort());
+    ASSERT_TRUE(c.ok());
+    net::FrameDecoder dec;
+    auto send_recv = [&](net::WireMessageType type, std::uint64_t rid,
+                         std::span<const std::byte> pl) {
+      auto enc = net::EncodeFrame(type, rid, pl);
+      EXPECT_TRUE(enc.ok());
+      EXPECT_TRUE(net::WriteAllBlocking(c.value().Fd(), enc.value()).ok());
+      std::vector<std::byte> buf;
+      std::byte tmp[4096];
+      while (true) {
+        auto step = dec.DecodeOne(buf);
+        if (step.status == net::FrameDecoder::DecodeStatus::kFrameReady) return step.frame;
+        auto rr = net::ReadSomeBlocking(c.value().Fd(), tmp);
+        EXPECT_TRUE(rr.ok());
+        buf.insert(buf.end(), tmp, tmp + rr.value());
+      }
+    };
+    (void)send_recv(net::WireMessageType::kHandshakeReq, 1,
+                    net::EncodeHandshakeReq({1, 1, "cli"}));
+    auto a1 = send_recv(net::WireMessageType::kAuthReq, 2,
+                        net::EncodeAuthReq({"bob", "BobPass!123"}));
+    EXPECT_EQ(a1.header.type, net::WireMessageType::kAuthResp);
+    auto a2 = send_recv(net::WireMessageType::kAuthReq, 3,
+                        net::EncodeAuthReq({"admin", "AdminPass!1"}));
+    EXPECT_EQ(a2.header.type, net::WireMessageType::kErrorResp);
+  }
+
+  // 2. Revoked user cannot execute subsequent queries on an open session.
+  {
+    ClientConfig ccfg;
+    ccfg.host = "127.0.0.1";
+    ccfg.port = srv.BoundPort();
+    ccfg.username = "bob";
+    ccfg.password = "BobPass!123";
+    auto conn_res = ClientConnection::Connect(ccfg);
+    ASSERT_TRUE(conn_res.ok());
+    auto& conn = conn_res.value();
+
+    ASSERT_TRUE(auth_mgr->DropUser(auth::UserRole::kAdmin, "bob").ok());
+    auto q = conn.Execute("SELECT 1;");
+    EXPECT_FALSE(q.ok());
+    conn.Close();
+  }
+
+  srv.Stop();
+  ASSERT_TRUE(db->Close().ok());
+  fs::remove_all(dir);
+}
+
 }  // namespace
 }  // namespace reltran::client

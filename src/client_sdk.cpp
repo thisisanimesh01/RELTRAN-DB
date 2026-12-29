@@ -50,7 +50,12 @@ Result<net::WireFrame> ClientConnection::SendAndReceive(net::WireMessageType typ
   if (!enc.ok()) return enc.error();
   if (const Status ws = net::WriteAllBlocking(sock_.Fd(), enc.value(), request_timeout_);
       !ws.ok()) {
-    return ws.error();
+    sock_.Close();
+    rx_buf_.clear();
+    return Result<net::WireFrame>::Err(
+        ws.error().code(),
+        "transport write failed (connection invalidated; outcome indeterminate): " +
+            ws.error().message());
   }
 
   std::byte tmp[8192];
@@ -59,20 +64,45 @@ Result<net::WireFrame> ClientConnection::SendAndReceive(net::WireMessageType typ
     if (step.status == net::FrameDecoder::DecodeStatus::kFrameReady) {
       rx_buf_.erase(rx_buf_.begin(),
                     rx_buf_.begin() + static_cast<std::ptrdiff_t>(step.consumed));
+      if (step.frame.header.protocol_version != net::kWireProtocolVersion ||
+          step.frame.header.request_id != req_id) {
+        sock_.Close();
+        rx_buf_.clear();
+        return Result<net::WireFrame>::Err(
+            ErrorCode::kCorruptedData,
+            "wire response correlation or version mismatch (connection invalidated)");
+      }
       if (step.frame.header.type == net::WireMessageType::kErrorResp) {
         auto err = net::DecodeErrorResp(step.frame.payload);
-        if (!err.ok()) return err.error();
+        if (!err.ok()) {
+          sock_.Close();
+          rx_buf_.clear();
+          return err.error();
+        }
         return Result<net::WireFrame>::Err(err.value().code, err.value().message);
       }
       return step.frame;
     }
     if (step.status == net::FrameDecoder::DecodeStatus::kError) {
+      sock_.Close();
+      rx_buf_.clear();
       return step.error;
     }
     auto rr = net::ReadSomeBlocking(sock_.Fd(), tmp, request_timeout_);
-    if (!rr.ok()) return rr.error();
+    if (!rr.ok()) {
+      sock_.Close();
+      rx_buf_.clear();
+      return Result<net::WireFrame>::Err(
+          rr.error().code(),
+          "transport read failed (connection invalidated; outcome indeterminate): " +
+              rr.error().message());
+    }
     if (rr.value() == 0U) {
-      return Result<net::WireFrame>::Err(ErrorCode::kIoError, "server closed connection");
+      sock_.Close();
+      rx_buf_.clear();
+      return Result<net::WireFrame>::Err(
+          ErrorCode::kIoError,
+          "server closed connection (connection invalidated; outcome indeterminate)");
     }
     rx_buf_.insert(rx_buf_.end(), tmp, tmp + rr.value());
   }
@@ -81,6 +111,12 @@ Result<net::WireFrame> ClientConnection::SendAndReceive(net::WireMessageType typ
 Result<ClientConnection> ClientConnection::Connect(const ClientConfig& config) {
   auto sock_res = net::SocketHandle::ConnectTcp(config.host, config.port, config.connect_timeout);
   if (!sock_res.ok()) return sock_res.error();
+
+  if (!sock_res.value().IsPeerLoopback()) {
+    return Result<ClientConnection>::Err(
+        ErrorCode::kInvalidArgument,
+        "refusing plaintext connection to non-loopback address without TLS");
+  }
 
   ClientConnection conn;
   conn.sock_ = std::move(sock_res.value());
@@ -274,11 +310,6 @@ Status ClientPreparedStatement::Close() {
 Result<std::string> ClientConnection::AdminStats() {
   auto frame = SendAndReceive(net::WireMessageType::kAdminStatsReq, {});
   if (!frame.ok()) return frame.error();
-  if (frame.value().header.type == net::WireMessageType::kErrorResp) {
-    auto err = net::DecodeErrorResp(frame.value().payload);
-    if (!err.ok()) return err.error();
-    return Result<std::string>::Err(err.value().code, err.value().message);
-  }
   if (frame.value().header.type != net::WireMessageType::kAdminStatsResp) {
     return Result<std::string>::Err(ErrorCode::kCorruptedData,
                                     "unexpected response to admin stats request");

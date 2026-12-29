@@ -83,6 +83,11 @@ class DatabaseServer {
   void HandleConnectionDisconnect(ConnectionId conn_id);
   void WorkerLoop();
   void ProcessSessionFrame(const std::shared_ptr<ClientSession>& session, const WireFrame& frame);
+  [[nodiscard]] bool AuthorizeSession(const std::shared_ptr<ClientSession>& session,
+                                      ConnectionId cid,
+                                      std::uint64_t req_id,
+                                      bool require_admin,
+                                      auth::UserRole& effective_role);
   void RecordRequestLatency(std::chrono::steady_clock::time_point start,
                             std::uint64_t req_id,
                             std::string_view kind);
