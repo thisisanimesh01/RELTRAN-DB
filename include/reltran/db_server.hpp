@@ -1,0 +1,91 @@
+#pragma once
+
+#include "reltran/database.hpp"
+#include "reltran/tcp_server.hpp"
+#include "reltran/wire_protocol.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+namespace reltran::net {
+
+struct ServerMetricsSnapshot {
+  std::size_t active_connections{0};
+  std::size_t active_sessions{0};
+  std::size_t active_requests{0};
+  std::size_t queued_requests{0};
+  std::uint64_t completed_requests{0};
+  std::uint64_t failed_requests{0};
+  std::uint64_t rejected_overload{0};
+};
+
+/// Integrates TcpServer and WireProtocol with sql::Database via per-connection
+/// independent sql::Session objects and a bounded worker thread pool.
+class DatabaseServer {
+ public:
+  DatabaseServer(std::shared_ptr<sql::Database> db, ServerConfig config);
+  ~DatabaseServer();
+
+  DatabaseServer(const DatabaseServer&) = delete;
+  DatabaseServer& operator=(const DatabaseServer&) = delete;
+
+  Status Start();
+  void Stop();
+
+  [[nodiscard]] bool IsRunning() const noexcept { return tcp_server_.IsRunning(); }
+  [[nodiscard]] std::uint16_t BoundPort() const noexcept { return tcp_server_.BoundPort(); }
+  [[nodiscard]] ServerMetricsSnapshot Metrics() const noexcept;
+
+ private:
+  struct ClientSession {
+    ConnectionId conn_id{0};
+    std::unique_ptr<sql::Session> sql_session;
+    std::mutex mu;
+    std::deque<WireFrame> pending_frames;
+    bool worker_scheduled{false};
+    bool handshake_done{false};
+    bool authenticated{false};
+    std::atomic<bool> disconnected{false};
+  };
+
+  bool HandleConnectionData(ConnectionId conn_id,
+                            const std::vector<std::byte>& in_buf,
+                            std::size_t& consumed);
+  void HandleConnectionDisconnect(ConnectionId conn_id);
+  void WorkerLoop();
+  void ProcessSessionFrame(const std::shared_ptr<ClientSession>& session, const WireFrame& frame);
+  void SendError(ConnectionId conn_id, std::uint64_t req_id, ErrorCode code, std::string_view msg);
+  void SendFrame(ConnectionId conn_id,
+                 WireMessageType type,
+                 std::uint64_t req_id,
+                 std::span<const std::byte> payload);
+
+  std::shared_ptr<sql::Database> db_;
+  ServerConfig config_;
+  FrameDecoder decoder_;
+  TcpServer tcp_server_;
+
+  std::mutex sessions_mu_;
+  std::unordered_map<ConnectionId, std::shared_ptr<ClientSession>> sessions_;
+
+  std::mutex queue_mu_;
+  std::condition_variable queue_cv_;
+  std::deque<std::shared_ptr<ClientSession>> work_queue_;
+  std::vector<std::thread> workers_;
+  std::atomic<bool> stopping_{false};
+
+  std::atomic<std::size_t> active_requests_{0};
+  std::atomic<std::uint64_t> completed_requests_{0};
+  std::atomic<std::uint64_t> failed_requests_{0};
+  std::atomic<std::uint64_t> rejected_overload_{0};
+};
+
+}  // namespace reltran::net
