@@ -56,3 +56,21 @@
    Once the ~5 ms `F_FULLFSYNC` is eliminated for read-only transactions, SQL lex/parse (`24.54 us`), bind (`14.12 us`), and query plan (`55.75 us`) account for ~94.4 us vs ~24.4 us for physical execution, and `ClientConnection` + `kqueue` Ping RTT is `102.58 us` (`~9,700` RTTs/s). Reusing `PhysicalPlan` or skipping redundant work for read-only transactions will be evaluated in **P7-M2**.
 3. **Authentication KDF**:
    `Connect+PBKDF2Auth` runs `61.6 ops/s` (`p50=13.143ms`) due to intentional `100,000`-iteration PBKDF2-HMAC-SHA256 per new TCP connection; long-lived pooled connections amortize this completely.
+
+## 6. P7-M2 Optimization & Before/After Measurements
+
+**Optimization**: Read-only transaction fast path (`VersionStore::HasAnyUncommittedWrites`, `TransactionManager::CommitReadOnly`, and `DatabaseImpl::CommitTransaction`). Transactions with zero uncommitted writes skip `index_read_mutex` exclusive locking and `WalManager::BeginWalTxn`/`CommitWalTxn` (`F_FULLFSYNC`), while preserving full MVCC snapshot isolation and lock release. Write transactions continue through the full durable WAL + `F_FULLFSYNC` commit path.
+
+| Metric | Before (P7-M1) | After (P7-M2) | Improvement |
+| --- | --- | --- | --- |
+| Embedded `Execute()` p50 | `5,008.17 us` | `14.50 us` | **345x lower latency** |
+| Embedded `ExecutePrepared()` p50 | `5,101.62 us` | `12.42 us` | **410x lower latency** |
+| Client Prepared SQL RTT p50 | `5,821.29 us` | `47.42 us` | **122x lower latency** |
+| Server `PointLookup (Prepared)` 1 client | `178.9 ops/s` (`p50=4.589ms`) | `7,997.4 ops/s` (`p50=0.095ms`) | **44.7x throughput** |
+| Server `PointLookup (Prepared)` 4 clients | `118.2 ops/s` (`p50=21.339ms`) | `30,600.0 ops/s` (`p50=0.093ms`) | **258.9x throughput** |
+| Server `PointLookup (Prepared)` 8 clients | `244.6 ops/s` (`p50=32.124ms`) | `35,671.4 ops/s` (`p50=0.183ms`) | **145.8x throughput** |
+| Server `PointLookup (Prepared)` 32 clients | `182.5 ops/s` (`p50=143.959ms`) | `38,757.9 ops/s` (`p50=0.747ms`) | **212.4x throughput** |
+| Server `SeqScan COUNT(*)` (4 clients) | `236.8 ops/s` | `13,240.6 ops/s` | **55.9x throughput** |
+| Server `LongLivedSession` (1000 ops) | `177.8 ops/s` | `10,633.1 ops/s` | **59.8x throughput** |
+| Server `Mixed 80R/20W` (4 clients) | `162.1 ops/s` (`p50=22.028ms`) | `422.6 ops/s` (`p50=0.567ms`) | **2.6x throughput** |
+| Server `DurableWrite (Disjoint UPDATE)` | `100.3 ops/s` | `87.7 ops/s` | Unchanged (`F_FULLFSYNC` preserved) |

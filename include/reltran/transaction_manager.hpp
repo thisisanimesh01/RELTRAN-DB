@@ -62,6 +62,7 @@ class TransactionManager {
       bool is_explicit = true);
 
   Status Commit(const std::shared_ptr<TransactionContext>& txn);
+  Status CommitReadOnly(const std::shared_ptr<TransactionContext>& txn);
   Status CommitWithPublisher(const std::shared_ptr<TransactionContext>& txn,
                              const std::function<Status(Timestamp)>& publisher);
   Status Abort(const std::shared_ptr<TransactionContext>& txn,

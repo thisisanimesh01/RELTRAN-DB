@@ -273,6 +273,12 @@ bool VersionStore::HasUncommittedWrites(TableId table_id, TxnId txn_id) const {
   return false;
 }
 
+bool VersionStore::HasAnyUncommittedWrites(TxnId txn_id) const {
+  std::shared_lock<std::shared_mutex> rlock(mutex_);
+  const auto it = txn_writes_.find(txn_id.value());
+  return it != txn_writes_.end() && !it->second.empty();
+}
+
 Status VersionStore::CommitTxn(TxnId txn_id, Timestamp commit_ts, StorageEngine& engine) {
   std::unique_lock<std::shared_mutex> wlock(mutex_);
   const auto wit = txn_writes_.find(txn_id.value());

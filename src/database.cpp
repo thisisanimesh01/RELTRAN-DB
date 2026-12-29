@@ -350,6 +350,16 @@ Status detail::DatabaseImpl::CommitTransaction(const std::shared_ptr<Transaction
     return Status::Err(ErrorCode::kIoError,
                        "Database is in fail-closed mode; reopen to recover");
   }
+  if (txn != nullptr && !version_store->HasAnyUncommittedWrites(txn->id)) {
+    const Status rs = txn_mgr->CommitReadOnly(txn);
+    if (rs.ok()) {
+      lock_mgr->ReleaseAll(txn->id);
+      if (txn->id.value() % 64 == 0) {
+        (void)ReclaimObsoleteVersions();
+      }
+    }
+    return rs;
+  }
   std::unique_lock<std::shared_mutex> idx_lk(index_read_mutex);
   WalManager* wal = engine->Wal();
   bool wal_committed = false;

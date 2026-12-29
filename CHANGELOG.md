@@ -4,6 +4,9 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P7-M2)
+- Implemented read-only transaction commit fast path (`VersionStore::HasAnyUncommittedWrites`, `TransactionManager::CommitReadOnly`, and `DatabaseImpl::CommitTransaction` bypass of `F_FULLFSYNC` and exclusive `index_read_mutex` for read-only transactions), improving embedded `ExecutePrepared` p50 from `5,101.62 us` to `12.42 us` (410x) and 32-client server point lookups from `182.5 ops/s` to `38,757.9 ops/s` (212x) while preserving full MVCC snapshot isolation and durable WAL commits for writes.
+
 ### Added (P7-M1)
 - Added `benchmarks/profile_bench.cpp` (`reltran_profile_bench`) and `docs/PERFORMANCE_ANALYSIS.md` with embedded stage breakdowns, wire serialization timings, `/usr/bin/time -l` resource metrics, standalone `reltran_server` RSS (`4,912 KiB`), and macOS `sample` call-graph evidence identifying read-only autocommit `F_FULLFSYNC` + `index_read_mutex` serialization as the root cause of the ~250 ops/s plateau.
 
