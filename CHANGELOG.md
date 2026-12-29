@@ -4,6 +4,9 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P7-M7)
+- Completed independent final release audit in `docs/RELEASE_AUDIT.md` (121/121 tests passing across Debug/Release/ASan+UBSan/TSan, 77.4% line / 84.8% function / 39.0% branch GCC 13 coverage, Docker/CMake-install/fuzz/crash-recovery verification, **GO** decision for `v0.1.0`).
+
 ### Added (P7-M6)
 - Added multi-stage `Dockerfile` (non-root `reltran` user, persistent `/var/lib/reltran/data` volume, `HEALTHCHECK`, `SIGTERM` graceful shutdown, loopback-only default boundary) and `.dockerignore`.
 - Added 17-step end-to-end demonstration script `examples/demo_e2e.sh` and rewrote `README.md` with Mermaid architecture diagram, quick start, SDK example, verified benchmarks, and security boundary documentation.
