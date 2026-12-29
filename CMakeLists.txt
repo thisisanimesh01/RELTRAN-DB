@@ -11,6 +11,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+include(GNUInstallDirs)
 find_package(OpenSSL REQUIRED)
 
 option(RELTRAN_BUILD_TESTS "Build RelTran-DB unit and integration tests" ON)
@@ -282,3 +283,13 @@ if(RELTRAN_BUILD_TESTS)
     DISCOVERY_TIMEOUT 30
   )
 endif()
+
+install(TARGETS reltran_cli reltran_server reltran_client
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+install(TARGETS reltran_core reltran_client_sdk
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+)
+install(DIRECTORY include/reltran
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
