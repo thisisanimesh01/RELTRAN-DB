@@ -184,7 +184,8 @@ void TcpServer::WakeupEventLoop() {
   std::lock_guard<std::mutex> lk(ctrl_mutex_);
   if (wakeup_pipe_[1] >= 0) {
     const char byte = 1;
-    (void)::write(wakeup_pipe_[1], &byte, 1);
+    const ssize_t n = ::write(wakeup_pipe_[1], &byte, 1);
+    (void)n;
   }
 }
 
