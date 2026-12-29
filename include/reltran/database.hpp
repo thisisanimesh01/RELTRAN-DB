@@ -18,6 +18,7 @@
 #include <shared_mutex>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace reltran::sql {
@@ -66,17 +67,38 @@ class Session {
       std::string_view sql,
       const std::function<Status(const BoundStatement&)>& authorizer);
 
+  struct PreparedInfo {
+    std::uint64_t statement_id{0};
+    std::size_t param_count{0};
+  };
+
+  [[nodiscard]] Result<PreparedInfo> Prepare(std::string_view sql);
+  [[nodiscard]] Result<ExecutionResult> ExecutePrepared(
+      std::uint64_t statement_id,
+      std::span<const Value> params,
+      const std::function<Status(const BoundStatement&)>& authorizer = {});
+  Status ClosePrepared(std::uint64_t statement_id);
+
   [[nodiscard]] bool HasActiveTransaction() const noexcept { return active_txn_ != nullptr; }
   [[nodiscard]] std::shared_ptr<TransactionContext> ActiveTransaction() const noexcept {
     return active_txn_;
   }
 
  private:
+  struct PreparedEntry {
+    std::unique_ptr<Statement> ast;
+    std::unique_ptr<BoundStatement> bound_template;
+    std::uint64_t schema_version{0};
+    std::size_t param_count{0};
+  };
+
   [[nodiscard]] Result<ExecutionResult> ExecuteBound(const BoundStatement& stmt,
                                                      detail::DatabaseImpl& db);
 
   std::weak_ptr<detail::DatabaseImpl> impl_;
   std::shared_ptr<TransactionContext> active_txn_;
+  std::unordered_map<std::uint64_t, PreparedEntry> prepared_stmts_;
+  std::uint64_t next_prepared_id_{1};
 };
 
 /// Shared SQL database instance owning StorageEngine, TransactionManager,
@@ -101,6 +123,18 @@ class Database {
   [[nodiscard]] Result<std::vector<ExecutionResult>> ExecuteScriptAuthorized(
       std::string_view sql,
       const std::function<Status(const BoundStatement&)>& authorizer);
+
+  struct PreparedInfo {
+    std::uint64_t statement_id{0};
+    std::size_t param_count{0};
+  };
+
+  [[nodiscard]] Result<PreparedInfo> Prepare(std::string_view sql);
+  [[nodiscard]] Result<ExecutionResult> ExecutePrepared(
+      std::uint64_t statement_id,
+      std::span<const Value> params,
+      const std::function<Status(const BoundStatement&)>& authorizer = {});
+  Status ClosePrepared(std::uint64_t statement_id);
 
   Status Flush();
   Status Checkpoint();

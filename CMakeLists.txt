@@ -218,6 +218,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/lock_manager_test.cpp
     tests/mvcc_versions_test.cpp
     tests/page_manager_test.cpp
+    tests/prepared_statement_test.cpp
     tests/query_executor_test.cpp
     tests/serialization_io_test.cpp
     tests/slotted_page_test.cpp

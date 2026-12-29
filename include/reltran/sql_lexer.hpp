@@ -97,6 +97,7 @@ enum class TokenType {
   kComma,
   kSemicolon,
   kDot,
+  kQuestion,
 };
 
 struct Token {

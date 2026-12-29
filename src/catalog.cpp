@@ -141,6 +141,7 @@ Result<Catalog> Catalog::Initialize(BufferPoolManager& bpm) {
 }
 
 Status Catalog::PersistHeader() {
+  ++schema_version_;
   auto guard_res = bpm_->FetchPage(header_page_id_);
   if (!guard_res.ok()) return Status(guard_res.error());
   PageGuard guard = std::move(guard_res.value());
@@ -238,6 +239,7 @@ Status Catalog::DropTable(std::string_view name) {
 
   table_ids_by_name_.erase(it);
   tables_by_id_.erase(entry_it);
+  ++schema_version_;
   return Status::Ok();
 }
 
@@ -343,7 +345,13 @@ Status Catalog::DropIndex(std::string_view name) {
   if (const Status s = indexes_heap_.Delete(entry_it->second.catalog_rid); !s.ok()) return s;
   index_ids_by_name_.erase(it);
   indexes_by_id_.erase(entry_it);
+  ++schema_version_;
   return Status::Ok();
+}
+
+std::uint64_t Catalog::SchemaVersion() const {
+  std::shared_lock<std::shared_mutex> lock(*mutex_);
+  return schema_version_;
 }
 
 Result<IndexMetadata> Catalog::GetIndex(std::string_view name) const {

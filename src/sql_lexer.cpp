@@ -214,6 +214,8 @@ std::string_view TokenTypeName(TokenType type) noexcept {
       return ";";
     case TokenType::kDot:
       return ".";
+    case TokenType::kQuestion:
+      return "?";
   }
   return "UNKNOWN";
 }
@@ -468,6 +470,9 @@ Result<std::vector<Token>> Tokenize(std::string_view input, LexerLimits limits) 
         break;
       case '.':
         single = TokenType::kDot;
+        break;
+      case '?':
+        single = TokenType::kQuestion;
         break;
       default:
         return SyntaxError(loc, std::string("unexpected character '") + ch + "'");

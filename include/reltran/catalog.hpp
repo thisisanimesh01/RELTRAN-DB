@@ -57,6 +57,7 @@ class Catalog {
   Status DropIndex(std::string_view name);
   [[nodiscard]] Result<IndexMetadata> GetIndex(std::string_view name) const;
   [[nodiscard]] std::vector<IndexMetadata> ListIndexesForTable(TableId table_id) const;
+  [[nodiscard]] std::uint64_t SchemaVersion() const;
 
  private:
   Catalog(BufferPoolManager& bpm, PageId header_page_id, std::uint32_t next_table_id,
@@ -94,6 +95,7 @@ class Catalog {
   std::unordered_map<std::string, std::uint32_t> table_ids_by_name_;
   std::unordered_map<std::uint32_t, IndexEntry> indexes_by_id_;
   std::unordered_map<std::string, std::uint32_t> index_ids_by_name_;
+  std::uint64_t schema_version_{1};
   mutable std::unique_ptr<std::shared_mutex> mutex_;
 };
 
