@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P6-M1)
+- Implemented standalone `reltran_server` executable and event-driven nonblocking `TcpServer` (`net_socket.hpp/.cpp`, `tcp_server.hpp/.cpp`) using `kqueue` on macOS and `epoll` on Linux.
+- Added RAII `SocketHandle`, IPv4/IPv6 loopback-only default listener with ephemeral port support, bounded per-connection input/output buffers, connection limits, idle & handshake timeouts, graceful `SIGINT`/`SIGTERM` shutdown, `tests/tcp_server_test.cpp`, and `docs/SERVER_GUIDE.md`.
+
 ### Added (P5-M7)
 - Added `benchmarks/durability_bench.cpp` (`reltran_durability_bench`) measuring durable commit throughput/latency (1, 2, 4, 8 threads), WAL bytes/txn, checkpoint, backup, restore, and crash recovery latency.
 - Added end-to-end ACID, `fork()` crash recovery, checkpoint, and backup/restore validation in `tests/acid_validation_test.cpp`.
