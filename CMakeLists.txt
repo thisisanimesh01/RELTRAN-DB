@@ -201,6 +201,19 @@ if(RELTRAN_BUILD_BENCHMARKS)
       reltran_core
       reltran_client_sdk
   )
+
+  find_package(SQLite3 QUIET)
+  add_executable(reltran_comparative_bench
+    benchmarks/comparative_bench.cpp
+  )
+  target_link_libraries(reltran_comparative_bench
+    PRIVATE
+      reltran_core
+  )
+  if(SQLite3_FOUND)
+    target_compile_definitions(reltran_comparative_bench PRIVATE RELTRAN_HAS_SQLITE3=1)
+    target_link_libraries(reltran_comparative_bench PRIVATE SQLite::SQLite3)
+  endif()
 endif()
 
 if(RELTRAN_BUILD_TESTS)

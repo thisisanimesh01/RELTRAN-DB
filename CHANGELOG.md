@@ -4,6 +4,9 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P7-M3)
+- Added `benchmarks/comparative_bench.cpp` (`reltran_comparative_bench`) comparing embedded RelTran-DB against SQLite (`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`) across 1,000-row and 10,000-row datasets, exporting `benchmarks/results/comparative_results.csv` and `comparative_results.json` and updating `docs/BENCHMARKS.md`.
+
 ### Added (P7-M2)
 - Implemented read-only transaction commit fast path (`VersionStore::HasAnyUncommittedWrites`, `TransactionManager::CommitReadOnly`, and `DatabaseImpl::CommitTransaction` bypass of `F_FULLFSYNC` and exclusive `index_read_mutex` for read-only transactions), improving embedded `ExecutePrepared` p50 from `5,101.62 us` to `12.42 us` (410x) and 32-client server point lookups from `182.5 ops/s` to `38,757.9 ops/s` (212x) while preserving full MVCC snapshot isolation and durable WAL commits for writes.
 

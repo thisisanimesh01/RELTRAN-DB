@@ -79,3 +79,41 @@ Executable: `./build/release/reltran_server_bench` (loopback `127.0.0.1`, 4 work
 
 - Server totals: `9,088` completed requests, `0` failed requests, `196,674` buffer pool hits, `18` buffer pool misses, `3,779,088` WAL bytes, `9,788` committed transactions, `0` write conflicts.
 - Process resources: `max_rss = 6.75 MiB`, `user_cpu = 2.04s`, `sys_cpu = 1.41s`.
+
+## Comparative Embedded Benchmarks: RelTran-DB vs SQLite (P7-M3)
+
+Executable: `./build/release/reltran_comparative_bench`  
+Raw outputs: [comparative_results.csv](../benchmarks/results/comparative_results.csv), [comparative_results.json](../benchmarks/results/comparative_results.json).
+
+- **RelTran-DB**: Embedded `Database::Create` (4096B pages, 512-frame = 2 MiB buffer pool, full `F_FULLFSYNC` WAL sync per write commit).
+- **SQLite**: Embedded `sqlite3` (`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA cache_size=-2048;`). Note: in WAL mode with `synchronous=FULL`, SQLite does not `F_FULLFSYNC` every individual transaction commit on macOS (unlike `synchronous=EXTRA` / `fullfsync`), which accounts for the large difference on single-row `DurableUpdate`/`DurableDelete`.
+
+### 1,000-Row & 10,000-Row Embedded Comparison
+
+| Workload | Rows | RelTran-DB (ops/s) | RelTran p50 | SQLite-WAL-FULL (ops/s) | SQLite p50 |
+| --- | --- | --- | --- | --- | --- |
+| `PointLookup` | 1,000 | 83,843.4 | 11.25 us | 361,423.9 | 2.46 us |
+| `RangeScan100` | 1,000 | 35,718.5 | 27.25 us | 131,586.2 | 7.38 us |
+| `SeqScanCount` | 1,000 | 15,375.7 | 63.92 us | 393,183.8 | 2.46 us |
+| `GroupByOrderBy` | 1,000 | 6,389.5 | 126.12 us | 6,469.3 | 149.71 us |
+| `InnerJoinGroupBy` | 1,000 | 3,657.0 | 270.62 us | 4,849.4 | 208.04 us |
+| `DurableUpdate` | 1,000 | 122.6 | 8,031.88 us | 18,060.9 | 52.92 us |
+| `DurableDelete` | 1,000 | 109.2 | 8,930.54 us | 16,131.2 | 46.88 us |
+| `ReopenOpen` | 1,000 | 32.7 | 30.56 ms | 1,781.2 | 0.56 ms |
+| `PointLookup` | 10,000 | 12,304.8 | 72.50 us | 491,078.6 | 1.96 us |
+| `RangeScan100` | 10,000 | 8,452.7 | 106.04 us | 164,835.1 | 6.00 us |
+| `SeqScanCount` | 10,000 | 1,295.2 | 716.62 us | 211,752.2 | 4.67 us |
+| `GroupByOrderBy` | 10,000 | 731.5 | 1,248.08 us | 647.4 | 1,429.88 us |
+| `InnerJoinGroupBy` | 10,000 | 290.6 | 3,045.67 us | 402.2 | 2,264.67 us |
+| `DurableUpdate` | 10,000 | 112.8 | 8,942.83 us | 15,832.8 | 60.67 us |
+| `DurableDelete` | 10,000 | 109.2 | 9,219.38 us | 15,386.2 | 58.04 us |
+| `ReopenOpen` | 10,000 | 34.7 | 28.80 ms | 1,567.1 | 0.64 ms |
+
+```mermaid
+xychart-beta
+    title "Server PointLookup Throughput (ops/s): Before vs After P7-M2"
+    x-axis ["1c", "2c", "4c", "8c", "16c", "32c"]
+    y-axis "Throughput (ops/s)" 0 --> 40000
+    bar [179, 205, 118, 245, 172, 183]
+    bar [7997, 9674, 30600, 35671, 12854, 38758]
+```
