@@ -4,6 +4,9 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P7-M1)
+- Added `benchmarks/profile_bench.cpp` (`reltran_profile_bench`) and `docs/PERFORMANCE_ANALYSIS.md` with embedded stage breakdowns, wire serialization timings, `/usr/bin/time -l` resource metrics, standalone `reltran_server` RSS (`4,912 KiB`), and macOS `sample` call-graph evidence identifying read-only autocommit `F_FULLFSYNC` + `index_read_mutex` serialization as the root cause of the ~250 ops/s plateau.
+
 ### Added (P6-M7)
 - Extended `BufferPoolManager` with atomic `HitCount()`/`MissCount()` counters and `DatabaseServer` with uptime, request latency tracking (`total_latency_us`, `max_latency_us`), configurable `slow_query_threshold` logging (omitting parameter values and credentials), WAL/transaction/buffer-pool metrics, and admin-only `kAdminStatsReq`/`kAdminStatsResp` JSON endpoint.
 - Added `ClientConnection::AdminStats()` to `reltran_client_sdk` and `.stats` interactive command to `reltran_client`.

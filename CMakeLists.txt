@@ -192,6 +192,15 @@ if(RELTRAN_BUILD_BENCHMARKS)
       reltran_core
       reltran_client_sdk
   )
+
+  add_executable(reltran_profile_bench
+    benchmarks/profile_bench.cpp
+  )
+  target_link_libraries(reltran_profile_bench
+    PRIVATE
+      reltran_core
+      reltran_client_sdk
+  )
 endif()
 
 if(RELTRAN_BUILD_TESTS)
