@@ -143,9 +143,18 @@ class WalManager {
   Status Sync();
   Status SetCheckpointLsn(Lsn checkpoint_lsn);
   Status ResetForCheckpoint(Lsn new_checkpoint_lsn);
+  /// Atomically replaces the WAL file with a clean header carrying new_checkpoint_lsn.
+  Status ResetViaAtomicReplace(Lsn new_checkpoint_lsn);
   /// Appends a kCheckpoint record, syncs WAL, and atomically rotates the WAL file.
   [[nodiscard]] Result<Lsn> CheckpointAndRotate(std::uint32_t db_num_pages);
   Status Close();
+
+  [[nodiscard]] bool IsHealthy() const noexcept {
+    return writer_healthy_.load(std::memory_order_acquire);
+  }
+  [[nodiscard]] bool HasActiveTxnMutations() const noexcept {
+    return active_txn_has_mutations_.load(std::memory_order_acquire);
+  }
 
   // Transaction-scoped physical logging helpers
   Status BeginWalTxn(TxnId txn_id);
@@ -210,6 +219,8 @@ class WalManager {
   std::atomic<std::uint64_t> durable_lsn_{0};
   std::atomic<std::uint64_t> file_size_bytes_{kWalHeaderSize};
   std::atomic<std::uint64_t> active_txn_id_{0};
+  std::atomic<bool> active_txn_has_mutations_{false};
+  std::atomic<bool> writer_healthy_{true};
   Lsn active_prev_lsn_{Lsn(0)};
   std::unordered_set<std::uint32_t> undo_logged_pages_;
   FaultHook fault_hook_;

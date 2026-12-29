@@ -189,5 +189,72 @@ TEST_F(CrashRecoveryTest, IdempotentRecoveryHandlesIncompleteTailAndRejectsCorru
   }
 }
 
+TEST_F(CrashRecoveryTest, SecondRecoveryAfterInterruptedRecoveryIsIdempotent) {
+  {
+    auto db_res = Database::Create(db_path_);
+    ASSERT_TRUE(db_res.ok());
+    ASSERT_TRUE(db_res.value()->Execute("CREATE TABLE t (id BIGINT PRIMARY KEY, v INT);").ok());
+    ASSERT_TRUE(db_res.value()->Execute("INSERT INTO t VALUES (1, 10), (2, 20);").ok());
+    ASSERT_TRUE(db_res.value()->Close().ok());
+  }
+  // Keep a backup of the pre-recovery WAL to simulate a crash during recovery before WAL reset.
+  const auto wal_copy = dir_ / "pre_recovery.wal";
+  std::filesystem::copy_file(wal_path_, wal_copy, std::filesystem::copy_options::overwrite_existing);
+
+  {
+    auto dm = DiskManager::Open(db_path_);
+    ASSERT_TRUE(dm.ok());
+    auto r1 = RecoveryManager::Recover(dm.value(), wal_path_);
+    ASSERT_TRUE(r1.ok()) << r1.error().message();
+  }
+
+  // Restore pre-recovery WAL and run RecoveryManager::Recover a second time.
+  std::filesystem::copy_file(wal_copy, wal_path_, std::filesystem::copy_options::overwrite_existing);
+  {
+    auto dm = DiskManager::Open(db_path_);
+    ASSERT_TRUE(dm.ok());
+    auto r2 = RecoveryManager::Recover(dm.value(), wal_path_);
+    ASSERT_TRUE(r2.ok()) << r2.error().message();
+  }
+
+  auto db2 = Database::Open(db_path_);
+  ASSERT_TRUE(db2.ok()) << db2.error().message();
+  auto q = db2.value()->Execute("SELECT COUNT(*) FROM t;");
+  ASSERT_TRUE(q.ok());
+  EXPECT_EQ(q.value().rows[0][0].AsInt64(), 2);
+  ASSERT_TRUE(db2.value()->Close().ok());
+}
+
+TEST_F(CrashRecoveryTest, FailClosedSkipsDirtyFlushOnCloseAndRecoversOnReopen) {
+  {
+    auto db_res = Database::Create(db_path_);
+    ASSERT_TRUE(db_res.ok());
+    auto& db = *db_res.value();
+    ASSERT_TRUE(db.Execute("CREATE TABLE t (id BIGINT PRIMARY KEY, v INT);").ok());
+    ASSERT_TRUE(db.Execute("INSERT INTO t VALUES (1, 100);").ok());
+    ASSERT_TRUE(db.Checkpoint().ok());
+
+    db.Engine().Wal()->SetFaultHook([](WalManager::FaultPoint fp) -> Status {
+      if (fp == WalManager::FaultPoint::kBeforeCommitAppend) {
+        return Status::Err(ErrorCode::kIoError, "injected pre-commit I/O error");
+      }
+      return Status::Ok();
+    });
+    auto upd = db.Execute("UPDATE t SET v = 999 WHERE id = 1;");
+    EXPECT_FALSE(upd.ok());
+    EXPECT_TRUE(db.IsFailedClosed());
+    EXPECT_FALSE(db.Flush().ok());
+    db.Engine().Wal()->SetFaultHook(nullptr);
+    ASSERT_TRUE(db.Close().ok());
+  }
+
+  auto db2 = Database::Open(db_path_);
+  ASSERT_TRUE(db2.ok()) << db2.error().message();
+  auto q = db2.value()->Execute("SELECT v FROM t WHERE id = 1;");
+  ASSERT_TRUE(q.ok());
+  EXPECT_EQ(q.value().rows[0][0].AsInt32(), 100);
+  ASSERT_TRUE(db2.value()->Close().ok());
+}
+
 }  // namespace
 }  // namespace reltran::sql

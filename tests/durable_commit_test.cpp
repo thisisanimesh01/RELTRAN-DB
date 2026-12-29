@@ -113,8 +113,8 @@ TEST_F(DurableCommitTest, FaultBeforeWalSyncAbortsWithoutEnteringFailClosed) {
   ASSERT_TRUE(s->Execute("INSERT INTO t VALUES (1, 10);").ok());
 
   db->Engine().Wal()->SetFaultHook([](WalManager::FaultPoint fp) -> Status {
-    if (fp == WalManager::FaultPoint::kBeforeCommitAppend) {
-      return Status::Err(ErrorCode::kInvalidArgument, "injected pre-sync failure");
+    if (fp == WalManager::FaultPoint::kBeforeWalAppend) {
+      return Status::Err(ErrorCode::kInvalidArgument, "injected pre-mutation WAL failure");
     }
     return Status::Ok();
   });

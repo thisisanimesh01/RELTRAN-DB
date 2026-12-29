@@ -193,8 +193,12 @@ Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt,
     }
     auto ddl_res = db.ExecuteStatementInTxn(stmt, nullptr);
     if (!ddl_res.ok()) {
+      const bool had_mutations = (wal != nullptr && wal->HasActiveTxnMutations());
       if (wal != nullptr && wal->HasActiveWalTxn()) {
         (void)wal->AbortWalTxn(ddl_txn_id);
+      }
+      if (had_mutations) {
+        db.failed_closed.store(true, std::memory_order_release);
       }
       return ddl_res.error();
     }
@@ -259,22 +263,30 @@ Status detail::DatabaseImpl::CommitTransaction(const std::shared_ptr<Transaction
   std::unique_lock<std::shared_mutex> idx_lk(index_read_mutex);
   WalManager* wal = engine->Wal();
   bool wal_committed = false;
+  bool had_physical_mutations = false;
   const Status s = txn_mgr->CommitWithPublisher(txn, [&](Timestamp cts) -> Status {
     if (wal != nullptr) {
+      if (!wal->IsHealthy()) {
+        return Status::Err(ErrorCode::kIoError, "WAL writer is unavailable");
+      }
       if (const Status bs = wal->BeginWalTxn(txn->id); !bs.ok()) {
         return bs;
       }
     }
     const Status vs = version_store->CommitTxn(txn->id, cts, *engine);
     if (!vs.ok()) {
-      if (wal != nullptr && wal->HasActiveWalTxn()) {
-        (void)wal->AbortWalTxn(txn->id);
+      if (wal != nullptr) {
+        had_physical_mutations = wal->HasActiveTxnMutations();
+        if (wal->HasActiveWalTxn()) {
+          (void)wal->AbortWalTxn(txn->id);
+        }
       }
       return vs;
     }
     if (wal != nullptr) {
       const auto clsn = wal->CommitWalTxn(txn->id);
       if (!clsn.ok()) {
+        had_physical_mutations = true;
         return Status(clsn.error());
       }
       wal_committed = true;
@@ -283,8 +295,8 @@ Status detail::DatabaseImpl::CommitTransaction(const std::shared_ptr<Transaction
   });
   if (!s.ok()) {
     const ErrorCode c = s.error().code();
-    if (wal_committed || c == ErrorCode::kIoError || c == ErrorCode::kCorruptedData ||
-        c == ErrorCode::kChecksumMismatch) {
+    if (wal_committed || had_physical_mutations || c == ErrorCode::kIoError ||
+        c == ErrorCode::kCorruptedData || c == ErrorCode::kChecksumMismatch) {
       failed_closed.store(true, std::memory_order_release);
     }
   }
@@ -342,8 +354,15 @@ Status detail::DatabaseImpl::Checkpoint() {
     return ds;
   }
   if (wal != nullptr) {
+    if (!wal->IsHealthy()) {
+      failed_closed.store(true, std::memory_order_release);
+      return Status::Err(ErrorCode::kIoError, "WAL writer is unavailable");
+    }
     const auto ckpt_res = wal->CheckpointAndRotate(engine->PageMgr().Disk().NumPages());
     if (!ckpt_res.ok()) {
+      if (!wal->IsHealthy()) {
+        failed_closed.store(true, std::memory_order_release);
+      }
       return Status(ckpt_res.error());
     }
   }
@@ -495,6 +514,10 @@ Status Database::Flush() {
   if (impl_->closed.load(std::memory_order_acquire)) {
     return Status::Err(ErrorCode::kInvalidArgument, "Database is closed");
   }
+  if (impl_->failed_closed.load(std::memory_order_acquire)) {
+    return Status::Err(ErrorCode::kIoError,
+                       "Database is in fail-closed mode; reopen to recover");
+  }
   return impl_->engine->Flush();
 }
 
@@ -520,6 +543,9 @@ Status Database::Close() {
   impl_->lock_mgr->CancelAll();
   std::unique_lock<std::shared_mutex> ddl_lock(impl_->ddl_mutex);
   (void)impl_->txn_mgr->AbortAllActive("database closing");
+  if (impl_->failed_closed.load(std::memory_order_acquire)) {
+    return impl_->engine->AbortClose();
+  }
   return impl_->engine->Close();
 }
 

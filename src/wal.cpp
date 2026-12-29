@@ -494,22 +494,92 @@ Result<Lsn> WalManager::CheckpointAndRotate(std::uint32_t db_num_pages) {
     std::filesystem::remove(tmp_path, rm_ec);
     if (auto reopen = WalWriter::Open(wal_path, prev_offset, header_); reopen.ok()) {
       writer_ = std::move(reopen.value());
+    } else {
+      writer_healthy_.store(false, std::memory_order_release);
     }
     return Result<Lsn>::Err(ErrorCode::kIoError,
                             "checkpoint WAL rotation rename failed: " + ren_ec.message());
   }
   if (const Status ds = FileHandle::SyncParentDirectory(wal_path); !ds.ok()) {
+    writer_healthy_.store(false, std::memory_order_release);
     return ds.error();
   }
 
   auto reopen_res = WalWriter::Open(wal_path, new_offset, new_hdr);
   if (!reopen_res.ok()) {
+    writer_healthy_.store(false, std::memory_order_release);
     return reopen_res.error();
   }
   writer_ = std::move(reopen_res.value());
   header_ = new_hdr;
   file_size_bytes_.store(new_offset, std::memory_order_release);
   return ckpt_rec.lsn;
+}
+
+Status WalManager::ResetViaAtomicReplace(Lsn new_checkpoint_lsn) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  const std::filesystem::path wal_path = writer_.Path();
+  std::filesystem::path tmp_path = wal_path;
+  tmp_path += ".reset_tmp";
+
+  auto tmp_res = WalWriter::Create(tmp_path, header_.db_identity, true);
+  if (!tmp_res.ok()) {
+    return Status(tmp_res.error());
+  }
+  WalWriter tmp_writer = std::move(tmp_res.value());
+  WalHeader new_hdr = header_;
+  new_hdr.checkpoint_lsn = new_checkpoint_lsn;
+  if (const Status s = tmp_writer.UpdateHeader(new_hdr); !s.ok()) {
+    (void)tmp_writer.Close();
+    std::error_code ec;
+    std::filesystem::remove(tmp_path, ec);
+    return s;
+  }
+  if (const Status s = tmp_writer.Sync(); !s.ok()) {
+    (void)tmp_writer.Close();
+    std::error_code ec;
+    std::filesystem::remove(tmp_path, ec);
+    return s;
+  }
+  const std::uint64_t new_offset = tmp_writer.WriteOffset();
+  if (const Status s = tmp_writer.Close(); !s.ok()) {
+    std::error_code ec;
+    std::filesystem::remove(tmp_path, ec);
+    return s;
+  }
+  const std::uint64_t prev_offset = writer_.WriteOffset();
+  if (const Status s = writer_.Close(); !s.ok()) {
+    std::error_code ec;
+    std::filesystem::remove(tmp_path, ec);
+    return s;
+  }
+
+  std::error_code ren_ec;
+  std::filesystem::rename(tmp_path, wal_path, ren_ec);
+  if (ren_ec) {
+    std::error_code rm_ec;
+    std::filesystem::remove(tmp_path, rm_ec);
+    if (auto reopen = WalWriter::Open(wal_path, prev_offset, header_); reopen.ok()) {
+      writer_ = std::move(reopen.value());
+    } else {
+      writer_healthy_.store(false, std::memory_order_release);
+    }
+    return Status::Err(ErrorCode::kIoError,
+                       "atomic WAL reset rename failed: " + ren_ec.message());
+  }
+  if (const Status ds = FileHandle::SyncParentDirectory(wal_path); !ds.ok()) {
+    writer_healthy_.store(false, std::memory_order_release);
+    return ds;
+  }
+  auto reopen_res = WalWriter::Open(wal_path, new_offset, new_hdr);
+  if (!reopen_res.ok()) {
+    writer_healthy_.store(false, std::memory_order_release);
+    return Status(reopen_res.error());
+  }
+  writer_ = std::move(reopen_res.value());
+  header_ = new_hdr;
+  file_size_bytes_.store(new_offset, std::memory_order_release);
+  return Status::Ok();
 }
 
 Status WalManager::Close() {
@@ -524,6 +594,7 @@ Status WalManager::BeginWalTxn(TxnId txn_id) {
   }
   undo_logged_pages_.clear();
   active_txn_id_.store(txn_id.value(), std::memory_order_release);
+  active_txn_has_mutations_.store(false, std::memory_order_release);
   active_prev_lsn_ = Lsn(0);
 
   WalRecord rec{Lsn(0), Lsn(0), txn_id, WalRecordType::kBegin, 0, PageId::Invalid(), {}};
@@ -559,6 +630,7 @@ Status WalManager::LogPageUndoIfNeeded(TxnId txn_id,
   if (const Status s = writer_.Append(rec); !s.ok()) return s;
   file_size_bytes_.store(writer_.WriteOffset(), std::memory_order_release);
   flushed_lsn_.store(raw_lsn, std::memory_order_release);
+  active_txn_has_mutations_.store(true, std::memory_order_release);
   active_prev_lsn_ = rec.lsn;
   return Status::Ok();
 }
@@ -579,6 +651,7 @@ Result<Lsn> WalManager::LogPageRedo(TxnId txn_id,
   if (const Status s = writer_.Append(rec); !s.ok()) return s.error();
   file_size_bytes_.store(writer_.WriteOffset(), std::memory_order_release);
   flushed_lsn_.store(raw_lsn, std::memory_order_release);
+  active_txn_has_mutations_.store(true, std::memory_order_release);
   active_prev_lsn_ = rec.lsn;
   return rec.lsn;
 }
@@ -604,6 +677,7 @@ Result<Lsn> WalManager::LogFileAlloc(TxnId txn_id,
   if (const Status s = writer_.Append(rec); !s.ok()) return s.error();
   file_size_bytes_.store(writer_.WriteOffset(), std::memory_order_release);
   flushed_lsn_.store(raw_lsn, std::memory_order_release);
+  active_txn_has_mutations_.store(true, std::memory_order_release);
   active_prev_lsn_ = rec.lsn;
   return rec.lsn;
 }
@@ -628,6 +702,7 @@ Status WalManager::CommitWalTxn(TxnId txn_id) {
   if (const Status ss = writer_.Sync(); !ss.ok()) return ss;
   durable_lsn_.store(raw_lsn, std::memory_order_release);
   active_txn_id_.store(0ULL, std::memory_order_release);
+  active_txn_has_mutations_.store(false, std::memory_order_release);
   undo_logged_pages_.clear();
 
   if (fault_hook_) {
@@ -647,6 +722,7 @@ Status WalManager::AbortWalTxn(TxnId txn_id) {
   if (const Status ss = writer_.Sync(); !ss.ok()) return ss;
   durable_lsn_.store(raw_lsn, std::memory_order_release);
   active_txn_id_.store(0ULL, std::memory_order_release);
+  active_txn_has_mutations_.store(false, std::memory_order_release);
   undo_logged_pages_.clear();
   return Status::Ok();
 }
