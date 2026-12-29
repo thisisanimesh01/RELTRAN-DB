@@ -7,6 +7,7 @@
 #include "reltran/types.hpp"
 #include "reltran/wal.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -168,6 +169,12 @@ class BufferPoolManager {
   [[nodiscard]] std::uint32_t PageSize() const noexcept { return pm_->PageSize(); }
   [[nodiscard]] std::size_t PoolSize() const noexcept { return frames_.size(); }
   [[nodiscard]] std::size_t FreeFrameCount() const noexcept;
+  [[nodiscard]] std::uint64_t HitCount() const noexcept {
+    return hit_count_.load(std::memory_order_relaxed);
+  }
+  [[nodiscard]] std::uint64_t MissCount() const noexcept {
+    return miss_count_.load(std::memory_order_relaxed);
+  }
 
   void SetWalManager(WalManager* wal) noexcept { wal_ = wal; }
 
@@ -196,6 +203,8 @@ class BufferPoolManager {
   LruKReplacer replacer_;
   mutable std::mutex mutex_;
   mutable std::mutex disk_io_mutex_;
+  std::atomic<std::uint64_t> hit_count_{0};
+  std::atomic<std::uint64_t> miss_count_{0};
 };
 
 }  // namespace reltran

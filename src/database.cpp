@@ -573,6 +573,23 @@ Result<std::vector<ExecutionResult>> Database::ExecuteScript(std::string_view sq
   return default_session_->ExecuteScript(sql);
 }
 
+Result<Database::PreparedInfo> Database::Prepare(std::string_view sql) {
+  auto res = default_session_->Prepare(sql);
+  if (!res.ok()) return res.error();
+  return PreparedInfo{res.value().statement_id, res.value().param_count};
+}
+
+Result<ExecutionResult> Database::ExecutePrepared(
+    std::uint64_t statement_id,
+    std::span<const Value> params,
+    const std::function<Status(const BoundStatement&)>& authorizer) {
+  return default_session_->ExecutePrepared(statement_id, params, authorizer);
+}
+
+Status Database::ClosePrepared(std::uint64_t statement_id) {
+  return default_session_->ClosePrepared(statement_id);
+}
+
 bool Database::IsClosed() const noexcept {
   return impl_->closed.load(std::memory_order_acquire);
 }

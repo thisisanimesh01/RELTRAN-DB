@@ -155,6 +155,10 @@ struct CloseStmtReqPayload {
   std::uint64_t statement_id{0};
 };
 
+struct AdminStatsRespPayload {
+  std::string json;
+};
+
 [[nodiscard]] std::vector<std::byte> EncodeHandshakeReq(const HandshakeReqPayload& p);
 [[nodiscard]] Result<HandshakeReqPayload> DecodeHandshakeReq(std::span<const std::byte> data);
 
@@ -187,6 +191,9 @@ struct CloseStmtReqPayload {
 
 [[nodiscard]] std::vector<std::byte> EncodeCloseStmtReq(const CloseStmtReqPayload& p);
 [[nodiscard]] Result<CloseStmtReqPayload> DecodeCloseStmtReq(std::span<const std::byte> data);
+
+[[nodiscard]] std::vector<std::byte> EncodeAdminStatsResp(const AdminStatsRespPayload& p);
+[[nodiscard]] Result<AdminStatsRespPayload> DecodeAdminStatsResp(std::span<const std::byte> data);
 
 /// Sanitizes internal error messages before sending over the network.
 [[nodiscard]] std::string SanitizeNetworkError(std::string_view msg);

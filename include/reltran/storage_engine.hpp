@@ -69,6 +69,7 @@ class StorageEngine {
   [[nodiscard]] Catalog& GetCatalog() noexcept { return *catalog_; }
   [[nodiscard]] const Catalog& GetCatalog() const noexcept { return *catalog_; }
   [[nodiscard]] BufferPoolManager& BufferPool() noexcept { return *bpm_; }
+  [[nodiscard]] const BufferPoolManager& BufferPool() const noexcept { return *bpm_; }
   [[nodiscard]] PageManager& PageMgr() noexcept { return *pm_; }
   [[nodiscard]] WalManager* Wal() noexcept { return wal_.get(); }
   [[nodiscard]] const WalManager* Wal() const noexcept { return wal_.get(); }

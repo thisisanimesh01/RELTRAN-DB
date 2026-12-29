@@ -97,6 +97,7 @@ Result<std::pair<PageGuard, std::shared_mutex*>> BufferPoolManager::FetchPageInt
 
   std::lock_guard<std::mutex> lock(mutex_);
   if (const auto it = page_table_.find(page_id); it != page_table_.end()) {
+    hit_count_.fetch_add(1, std::memory_order_relaxed);
     const FrameId fid = it->second;
     Frame& frame = frames_[fid];
     ++frame.pin_count;
@@ -111,6 +112,7 @@ Result<std::pair<PageGuard, std::shared_mutex*>> BufferPoolManager::FetchPageInt
 
   const auto fid_res = AcquireVictimFrame();
   if (!fid_res.ok()) return fid_res.error();
+  miss_count_.fetch_add(1, std::memory_order_relaxed);
   const FrameId fid = fid_res.value();
   Frame& frame = frames_[fid];
 
@@ -142,6 +144,7 @@ Result<std::pair<PageGuard, std::shared_mutex*>> BufferPoolManager::NewPageInter
   std::lock_guard<std::mutex> lock(mutex_);
   const auto fid_res = AcquireVictimFrame();
   if (!fid_res.ok()) return fid_res.error();
+  miss_count_.fetch_add(1, std::memory_order_relaxed);
   const FrameId fid = fid_res.value();
 
   const auto pid_res = pm_->AllocatePage(type, initial_free_bytes);
@@ -327,6 +330,7 @@ Status BufferPoolManager::FlushAllPages() {
 Status BufferPoolManager::DeletePage(PageId page_id) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (const auto it = page_table_.find(page_id); it != page_table_.end()) {
+    hit_count_.fetch_add(1, std::memory_order_relaxed);
     const FrameId fid = it->second;
     Frame& frame = frames_[fid];
     if (frame.pin_count > 0) {

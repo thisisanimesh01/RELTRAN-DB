@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P6-M7)
+- Extended `BufferPoolManager` with atomic `HitCount()`/`MissCount()` counters and `DatabaseServer` with uptime, request latency tracking (`total_latency_us`, `max_latency_us`), configurable `slow_query_threshold` logging (omitting parameter values and credentials), WAL/transaction/buffer-pool metrics, and admin-only `kAdminStatsReq`/`kAdminStatsResp` JSON endpoint.
+- Added `ClientConnection::AdminStats()` to `reltran_client_sdk` and `.stats` interactive command to `reltran_client`.
+- Added `benchmarks/server_bench.cpp` (`reltran_server_bench`) and `tests/observability_soak_test.cpp` (admin stats RBAC, multi-client soak + restart persistence, and 12-step end-to-end demo).
+
 ### Added (P6-M6)
 - Implemented parameterized prepared statements (`?` placeholder) across `sql_lexer`, `sql_ast` (`ParamExpr`), `sql_parser`, `sql_binder` (`BoundParam` + `BindPreparedParams` type/NULL validation without string concatenation), and `Session::Prepare`/`ExecutePrepared`/`ClosePrepared` with bounded cache (`64`) and `Catalog::SchemaVersion()` schema-change invalidation.
 - Wired `kPrepareReq`/`kPrepareResp`/`kExecuteReq`/`kCloseStmtReq`/`kCloseStmtResp` in `DatabaseServer` (enforcing execution-time RBAC authorization) and `ClientPreparedStatement` in `reltran_client_sdk`.

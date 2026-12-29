@@ -563,6 +563,20 @@ Result<CloseStmtReqPayload> DecodeCloseStmtReq(std::span<const std::byte> data) 
   return CloseStmtReqPayload{sid.value()};
 }
 
+std::vector<std::byte> EncodeAdminStatsResp(const AdminStatsRespPayload& p) {
+  std::vector<std::byte> out;
+  AppendString(out, p.json);
+  return out;
+}
+
+Result<AdminStatsRespPayload> DecodeAdminStatsResp(std::span<const std::byte> data) {
+  WireReader r(data);
+  auto json = r.ReadString(1024U * 1024U);
+  if (!json.ok()) return json.error();
+  if (!r.AtEnd()) return Result<AdminStatsRespPayload>::Err(ErrorCode::kCorruptedData, "trailing bytes");
+  return AdminStatsRespPayload{std::move(json.value())};
+}
+
 std::string SanitizeNetworkError(std::string_view msg) {
   // Strip local filesystem paths like /Users/... or /var/... or /tmp/...
   std::string out;

@@ -51,7 +51,7 @@ Seven phases, 47 milestones.
 - [x] **P6-M4**: Authentication and authorization
 - [x] **P6-M5**: SQL CLI and C++ client SDK
 - [x] **P6-M6**: Prepared statements
-- [ ] **P6-M7**: Observability and load testing *(in progress)*
+- [x] **P6-M7**: Observability and load testing
 
 ## Phase 7: Performance, Security and Release Readiness
 - [ ] **P7-M1**: CPU, memory and disk profiling

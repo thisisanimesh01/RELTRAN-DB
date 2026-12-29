@@ -2,6 +2,8 @@
 
 #include "reltran/version.hpp"
 
+#include <iostream>
+#include <sstream>
 #include <utility>
 
 namespace reltran::net {
@@ -37,6 +39,7 @@ Status DatabaseServer::Start() {
   }
 
   stopping_.store(false, std::memory_order_release);
+  start_time_ = std::chrono::steady_clock::now();
   workers_.reserve(config_.worker_threads);
   for (std::size_t i = 0; i < config_.worker_threads; ++i) {
     workers_.emplace_back(&DatabaseServer::WorkerLoop, this);
@@ -87,7 +90,47 @@ ServerMetricsSnapshot DatabaseServer::Metrics() const noexcept {
   snap.failed_requests = failed_requests_.load(std::memory_order_acquire);
   snap.rejected_overload = rejected_overload_.load(std::memory_order_acquire);
   snap.auth_failures = auth_mgr_ != nullptr ? auth_mgr_->FailedAuthCount() : 0U;
+  const auto uptime = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - start_time_);
+  snap.uptime_ms = uptime.count() > 0 ? static_cast<std::uint64_t>(uptime.count()) : 0U;
+  snap.total_latency_us = total_latency_us_.load(std::memory_order_acquire);
+  snap.max_latency_us = max_latency_us_.load(std::memory_order_acquire);
+  snap.slow_queries = slow_queries_.load(std::memory_order_acquire);
+  if (db_ != nullptr && !db_->IsClosed()) {
+    const auto db_stats = db_->GetStats();
+    snap.active_transactions = db_stats.active_transactions;
+    snap.committed_transactions = db_stats.committed_transactions;
+    snap.aborted_transactions = db_stats.aborted_transactions;
+    snap.write_conflicts = db_stats.write_conflicts;
+    snap.detected_deadlocks = db_stats.detected_deadlocks;
+    const auto& eng = db_->Engine();
+    snap.buffer_pool_hits = eng.BufferPool().HitCount();
+    snap.buffer_pool_misses = eng.BufferPool().MissCount();
+    if (eng.Wal() != nullptr) {
+      snap.wal_bytes = eng.Wal()->FileSizeBytes();
+      snap.wal_checkpoint_lsn = eng.Wal()->CheckpointLsn().value();
+    }
+  }
   return snap;
+}
+
+void DatabaseServer::RecordRequestLatency(std::chrono::steady_clock::time_point start,
+                                          std::uint64_t req_id,
+                                          std::string_view kind) {
+  const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+      std::chrono::steady_clock::now() - start);
+  const std::uint64_t us = elapsed.count() > 0 ? static_cast<std::uint64_t>(elapsed.count()) : 0U;
+  total_latency_us_.fetch_add(us, std::memory_order_relaxed);
+  std::uint64_t cur_max = max_latency_us_.load(std::memory_order_relaxed);
+  while (us > cur_max &&
+         !max_latency_us_.compare_exchange_weak(cur_max, us, std::memory_order_relaxed)) {
+  }
+  if (config_.slow_query_threshold.count() > 0 &&
+      us >= static_cast<std::uint64_t>(config_.slow_query_threshold.count()) * 1000ULL) {
+    slow_queries_.fetch_add(1, std::memory_order_relaxed);
+    std::cerr << "[SLOW_QUERY] req_id=" << req_id << " kind=" << kind
+              << " elapsed_ms=" << (static_cast<double>(us) / 1000.0) << '\n';
+  }
 }
 
 void DatabaseServer::SendFrame(ConnectionId conn_id,
@@ -333,12 +376,14 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
       return;
     }
 
+    const auto req_start = std::chrono::steady_clock::now();
     const auth::UserRole effective_role =
         session->authenticated ? session->role : auth::UserRole::kAdmin;
     auto exec_res = session->sql_session->ExecuteScriptAuthorized(
         qreq.value().sql, [effective_role](const sql::BoundStatement& bound) {
           return auth::AuthorizeBoundStatement(effective_role, bound);
         });
+    RecordRequestLatency(req_start, req_id, "query");
     if (!exec_res.ok()) {
       failed_requests_.fetch_add(1, std::memory_order_relaxed);
       SendError(cid, req_id, exec_res.error().code(), exec_res.error().message());
@@ -419,6 +464,7 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
         SendError(cid, req_id, ereq.error().code(), ereq.error().message());
         return;
       }
+      const auto req_start = std::chrono::steady_clock::now();
       const auth::UserRole effective_role =
           session->authenticated ? session->role : auth::UserRole::kAdmin;
       auto exec_res = session->sql_session->ExecutePrepared(
@@ -427,6 +473,7 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
           [effective_role](const sql::BoundStatement& bound) {
             return auth::AuthorizeBoundStatement(effective_role, bound);
           });
+      RecordRequestLatency(req_start, req_id, "prepared");
       if (!exec_res.ok()) {
         failed_requests_.fetch_add(1, std::memory_order_relaxed);
         SendError(cid, req_id, exec_res.error().code(), exec_res.error().message());
@@ -462,6 +509,46 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
       return;
     }
     SendFrame(cid, WireMessageType::kCloseStmtResp, req_id, {});
+    completed_requests_.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+
+  if (frame.header.type == WireMessageType::kAdminStatsReq) {
+    if (!session->authenticated && !config_.allow_unauthenticated_local_dev) {
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      SendError(cid, req_id, ErrorCode::kInvalidArgument, "authentication required");
+      return;
+    }
+    if (session->authenticated && session->role != auth::UserRole::kAdmin) {
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      SendError(cid, req_id, ErrorCode::kInvalidArgument, "permission denied: admin role required");
+      return;
+    }
+    const auto m = Metrics();
+    std::ostringstream oss;
+    oss << "{\"uptime_ms\":" << m.uptime_ms
+        << ",\"active_connections\":" << m.active_connections
+        << ",\"active_sessions\":" << m.active_sessions
+        << ",\"active_requests\":" << m.active_requests
+        << ",\"queued_requests\":" << m.queued_requests
+        << ",\"completed_requests\":" << m.completed_requests
+        << ",\"failed_requests\":" << m.failed_requests
+        << ",\"rejected_overload\":" << m.rejected_overload
+        << ",\"auth_failures\":" << m.auth_failures
+        << ",\"total_latency_us\":" << m.total_latency_us
+        << ",\"max_latency_us\":" << m.max_latency_us
+        << ",\"slow_queries\":" << m.slow_queries
+        << ",\"buffer_pool_hits\":" << m.buffer_pool_hits
+        << ",\"buffer_pool_misses\":" << m.buffer_pool_misses
+        << ",\"wal_bytes\":" << m.wal_bytes
+        << ",\"wal_checkpoint_lsn\":" << m.wal_checkpoint_lsn
+        << ",\"active_transactions\":" << m.active_transactions
+        << ",\"committed_transactions\":" << m.committed_transactions
+        << ",\"aborted_transactions\":" << m.aborted_transactions
+        << ",\"write_conflicts\":" << m.write_conflicts
+        << ",\"detected_deadlocks\":" << m.detected_deadlocks << "}";
+    const auto resp = EncodeAdminStatsResp(AdminStatsRespPayload{oss.str()});
+    SendFrame(cid, WireMessageType::kAdminStatsResp, req_id, resp);
     completed_requests_.fetch_add(1, std::memory_order_relaxed);
     return;
   }

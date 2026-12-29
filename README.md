@@ -4,6 +4,11 @@
 
 ## Implemented Features
 
+- **Networking, Client-Server & Ecosystem (Phase 6)**:
+  - `TcpServer` (`kqueue` on macOS, `epoll` on Linux) and `DatabaseServer` with per-connection `sql::Session`, bounded worker thread pool, bounded work queues, disconnect rollback/lock cleanup, and `reltran_server` executable (`docs/SERVER_GUIDE.md`).
+  - Versioned 20-byte big-endian binary wire protocol (`docs/WIRE_PROTOCOL.md`) with incremental `FrameDecoder`, pre-allocation payload bounds, and sanitized error responses.
+  - `AuthManager` (`docs/AUTHENTICATION.md`, `SECURITY.md`) with OpenSSL PBKDF2-HMAC-SHA256 (`100,000` iterations), 16-byte CSPRNG salts, `CRYPTO_memcmp`, `0600` atomic store, brute-force throttling, `admin`/`read_write`/`read_only` RBAC, and strict loopback-only TCP binding.
+  - `reltran_client_sdk` (`ClientConnection`, `ClientTransaction`, `ClientPreparedStatement`) and `reltran_client` CLI (`docs/CLIENT_SDK.md`), parameterized prepared statements (`?` placeholders), and admin-only `kAdminStatsReq`/`kAdminStatsResp` observability.
 - **Durability, Recovery & Reliability (Phase 5)**:
   - `WalManager` (`wal.hpp`, `wal.cpp`) with physical Undo+Redo WAL (`kBegin`, `kPageUndo`, `kPageRedo`, `kFileAlloc`, `kCommit`, `kAbort`, `kCheckpoint`), CRC32C record checksums, database identity validation, and WAL-before-data LSN enforcement (`wal_->FlushTo(page.PageLsn())`).
   - Synchronized `Database::Checkpoint()` / SQL `CHECKPOINT;` with atomic `.ckpt_tmp` WAL rotation, parent-directory sync, and configurable auto-checkpoint threshold (`SetAutoCheckpointThreshold`).
@@ -99,12 +104,12 @@ Run the CLI binary:
 
 ## Development Status
 
-- **Current Phase**: Phase 5 — Durability, Recovery and Reliability (32/47 milestones complete; Phases 1–5 complete)
-- **Next Phase**: Phase 6 — Networking and Database Ecosystem
+- **Current Phase**: Phase 6 — Networking and Database Ecosystem (39/47 milestones complete; Phases 1–6 complete)
+- **Next Phase**: Phase 7 — Performance, Security and Release Readiness
 
 ## Known Limitations
 
-- TCP networking, client-server wire protocol, and authentication are not yet implemented (scheduled for Phase 6).
+- TCP networking is restricted to loopback (`127.0.0.1` / `::1` / `localhost`); TLS for remote network transport is not yet implemented.
 - `BTreeIndex` currently indexes `INT32` and `INT64` columns with unique keys.
 - Snapshot Isolation is the supported isolation level (permits write-skew; not full serializability).
 - RelTran-DB is an educational/engineering database engine and is not production-hardened.
