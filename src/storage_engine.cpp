@@ -71,7 +71,7 @@ Result<std::unique_ptr<StorageEngine>> StorageEngine::Open(
 }
 
 StorageEngine::~StorageEngine() {
-  if (bpm_ != nullptr && pm_ != nullptr && pm_->Disk().IsOpen()) {
+  if (!skip_flush_on_destroy_ && bpm_ != nullptr && pm_ != nullptr && pm_->Disk().IsOpen()) {
     (void)bpm_->FlushAllPages();
   }
   if (wal_ != nullptr) {
@@ -377,6 +377,18 @@ Status StorageEngine::Close() {
     if (const Status ws = wal_->Close(); !ws.ok()) return ws;
   }
   return Status::Ok();
+}
+
+Status StorageEngine::AbortClose() {
+  skip_flush_on_destroy_ = true;
+  Status first_err = Status::Ok();
+  if (pm_ != nullptr) {
+    if (const Status s = pm_->Close(); !s.ok() && first_err.ok()) first_err = s;
+  }
+  if (wal_ != nullptr) {
+    if (const Status ws = wal_->Close(); !ws.ok() && first_err.ok()) first_err = ws;
+  }
+  return first_err;
 }
 
 }  // namespace reltran

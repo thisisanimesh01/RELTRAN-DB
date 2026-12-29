@@ -154,14 +154,14 @@ Result<RecoveryReport> RecoveryManager::Recover(DiskManager& disk,
     return s.error();
   }
 
-  // Truncate incomplete tail and reset WAL cleanly so recovery is idempotent.
+  // Atomically replace WAL with clean checkpoint header so recovery is crash-safe and idempotent.
   const Lsn last_lsn =
       scan.records.empty() ? scan.header.checkpoint_lsn : scan.records.back().lsn;
   auto wal_res = WalManager::Open(wal_path, disk.DbIdentity());
   if (!wal_res.ok()) {
     return wal_res.error();
   }
-  if (const Status s = wal_res.value()->ResetForCheckpoint(last_lsn); !s.ok()) {
+  if (const Status s = wal_res.value()->ResetViaAtomicReplace(last_lsn); !s.ok()) {
     return s.error();
   }
   if (const Status s = wal_res.value()->Close(); !s.ok()) {

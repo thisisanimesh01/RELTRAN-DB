@@ -75,6 +75,8 @@ class StorageEngine {
 
   Status Flush();
   Status Close();
+  /// Closes underlying handles without flushing dirty buffer pool pages (used in fail-closed mode).
+  Status AbortClose();
 
  private:
   StorageEngine(std::unique_ptr<PageManager> pm,
@@ -90,6 +92,7 @@ class StorageEngine {
   std::unique_ptr<BufferPoolManager> bpm_;
   std::unique_ptr<Catalog> catalog_;
   std::unique_ptr<WalManager> wal_;
+  bool skip_flush_on_destroy_{false};
 };
 
 }  // namespace reltran

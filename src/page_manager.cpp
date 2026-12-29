@@ -134,12 +134,13 @@ Status PageManager::PersistMetadata() {
 
   while (fsm_pages_.size() < 1 + needed_overflow) {
     const std::uint32_t old_np = disk_.NumPages();
+    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+      auto al = wal_->LogFileAlloc(wal_->ActiveWalTxnId(), old_np, old_np + 1U);
+      if (!al.ok()) return Status(al.error());
+      if (const Status ws = wal_->FlushTo(al.value()); !ws.ok()) return ws;
+    }
     const auto new_fsm = disk_.AllocatePage();
     if (!new_fsm.ok()) return Status(new_fsm.error());
-    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
-      auto al = wal_->LogFileAlloc(wal_->ActiveWalTxnId(), old_np, disk_.NumPages());
-      if (!al.ok()) return Status(al.error());
-    }
     fsm_pages_.push_back(new_fsm.value());
     if (free_space_.size() <= new_fsm.value().value()) {
       free_space_.resize(new_fsm.value().value() + 1, 0);
@@ -260,13 +261,14 @@ Result<PageId> PageManager::AllocatePage(PageType type, std::uint16_t initial_fr
     allocated_id = head;
   } else {
     const std::uint32_t old_np = disk_.NumPages();
+    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
+      auto al = wal_->LogFileAlloc(wal_->ActiveWalTxnId(), old_np, old_np + 1U);
+      if (!al.ok()) return al.error();
+      if (const Status ws = wal_->FlushTo(al.value()); !ws.ok()) return ws.error();
+    }
     const auto alloc_res = disk_.AllocatePage();
     if (!alloc_res.ok()) return alloc_res.error();
     allocated_id = alloc_res.value();
-    if (wal_ != nullptr && wal_->HasActiveWalTxn()) {
-      auto al = wal_->LogFileAlloc(wal_->ActiveWalTxnId(), old_np, disk_.NumPages());
-      if (!al.ok()) return al.error();
-    }
   }
 
   Page page(disk_.PageSize());
