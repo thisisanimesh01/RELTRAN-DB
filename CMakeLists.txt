@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(RelTranDB
-  VERSION 0.1.0
+  VERSION 0.1.1
   DESCRIPTION "Relational Transactional Database Engine in Modern C++20"
   LANGUAGES CXX
 )

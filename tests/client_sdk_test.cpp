@@ -160,5 +160,54 @@ TEST_F(ClientSdkTest, RejectsReauthenticationAndRevokedUserOverTcp) {
   fs::remove_all(dir);
 }
 
+TEST_F(ClientSdkTest, ExpiredSessionRollsBackTransactionAndClosesConnection) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "reltran_sdk_expiry_test";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+
+  auto db_res = sql::Database::Create(dir / "test.db");
+  ASSERT_TRUE(db_res.ok());
+  std::shared_ptr<sql::Database> db = std::move(db_res.value());
+  ASSERT_TRUE(db->Execute("CREATE TABLE exp_t (id BIGINT PRIMARY KEY, v INT);").ok());
+
+  auto auth_mgr = std::make_shared<auth::AuthManager>(dir / "users.db");
+  ASSERT_TRUE(auth_mgr->InitializeAdmin("admin", "AdminPass!1").ok());
+
+  net::ServerConfig scfg;
+  scfg.bind_address = "127.0.0.1";
+  scfg.port = 0;
+  scfg.session_lifetime = std::chrono::milliseconds(60);
+  net::DatabaseServer srv(db, scfg, auth_mgr);
+  ASSERT_TRUE(srv.Start().ok());
+
+  ClientConfig ccfg;
+  ccfg.host = "127.0.0.1";
+  ccfg.port = srv.BoundPort();
+  ccfg.username = "admin";
+  ccfg.password = "AdminPass!1";
+  auto conn_res = ClientConnection::Connect(ccfg);
+  ASSERT_TRUE(conn_res.ok());
+  auto& conn = conn_res.value();
+
+  ASSERT_TRUE(conn.Execute("BEGIN;").ok());
+  ASSERT_TRUE(conn.Execute("INSERT INTO exp_t VALUES (1, 100);").ok());
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  auto expired = conn.Execute("SELECT * FROM exp_t;");
+  EXPECT_FALSE(expired.ok());
+
+  // Server closes connection and rolls back uncommitted transaction.
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  auto verify = db->Execute("SELECT COUNT(*) FROM exp_t;");
+  ASSERT_TRUE(verify.ok());
+  EXPECT_EQ(verify.value().rows[0][0].AsInt64(), 0);
+
+  conn.Close();
+  srv.Stop();
+  ASSERT_TRUE(db->Close().ok());
+  fs::remove_all(dir);
+}
+
 }  // namespace
 }  // namespace reltran::client

@@ -194,5 +194,66 @@ TEST_F(DbServerTest, RefusesUnauthenticatedQueriesWithoutDevOptIn) {
   ASSERT_TRUE(db->Close().ok());
 }
 
+TEST_F(DbServerTest, PipelinedRequestsPreserveSingleInFlightWorkerPerSession) {
+  auto db_res = sql::Database::Create(db_path_);
+  ASSERT_TRUE(db_res.ok());
+  std::shared_ptr<sql::Database> db(std::move(db_res.value()));
+  ASSERT_TRUE(db->Execute("CREATE TABLE pipe (id BIGINT PRIMARY KEY, v INT);").ok());
+
+  ServerConfig cfg;
+  cfg.bind_address = "127.0.0.1";
+  cfg.port = 0;
+  cfg.worker_threads = 4;
+  cfg.allow_unauthenticated_local_dev = true;
+
+  DatabaseServer srv(db, cfg);
+  ASSERT_TRUE(srv.Start().ok());
+  auto c = SocketHandle::ConnectTcp("127.0.0.1", srv.BoundPort());
+  ASSERT_TRUE(c.ok());
+  DoHandshake(c.value().Fd());
+
+  // Pipeline 18 frames (BEGIN + 16 INSERTs + COMMIT) in back-to-back writes
+  std::vector<std::byte> batch;
+  std::uint64_t next_id = 10;
+  auto push_sql = [&](std::string_view sql) {
+    auto f = EncodeFrame(WireMessageType::kQueryReq, next_id++, EncodeQueryReq({std::string(sql)}));
+    ASSERT_TRUE(f.ok());
+    batch.insert(batch.end(), f.value().begin(), f.value().end());
+  };
+  push_sql("BEGIN;");
+  for (int i = 1; i <= 16; ++i) {
+    push_sql("INSERT INTO pipe VALUES (" + std::to_string(i) + ", " + std::to_string(i * 10) + ");");
+  }
+  push_sql("COMMIT;");
+  ASSERT_TRUE(WriteAllBlocking(c.value().Fd(), batch).ok());
+
+  FrameDecoder dec;
+  std::vector<std::byte> rx;
+  std::byte tmp[4096];
+  for (std::uint64_t expected_id = 10; expected_id < next_id; ++expected_id) {
+    WireFrame resp;
+    while (true) {
+      auto step = dec.DecodeOne(rx);
+      if (step.status == FrameDecoder::DecodeStatus::kFrameReady) {
+        rx.erase(rx.begin(), rx.begin() + static_cast<std::ptrdiff_t>(step.consumed));
+        resp = std::move(step.frame);
+        break;
+      }
+      auto rr = ReadSomeBlocking(c.value().Fd(), tmp);
+      ASSERT_TRUE(rr.ok());
+      rx.insert(rx.end(), tmp, tmp + rr.value());
+    }
+    EXPECT_EQ(resp.header.request_id, expected_id);
+    EXPECT_EQ(resp.header.type, WireMessageType::kQueryResult);
+  }
+
+  auto cnt = ExecSql(c.value().Fd(), 99, "SELECT COUNT(*) FROM pipe;");
+  ASSERT_TRUE(cnt.ok());
+  EXPECT_EQ(cnt.value().rows[0][0].AsInt64(), 16);
+
+  srv.Stop();
+  ASSERT_TRUE(db->Close().ok());
+}
+
 }  // namespace
 }  // namespace reltran::net

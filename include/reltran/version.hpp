@@ -15,7 +15,7 @@ struct Version {
 
 /// Returns the compile-time engine version.
 [[nodiscard]] constexpr Version EngineVersion() noexcept {
-  return Version{0, 1, 0};
+  return Version{0, 1, 1};
 }
 
 /// Returns the engine version formatted as "MAJOR.MINOR.PATCH".

@@ -2,6 +2,14 @@
 
 All notable changes to RelTran-DB are documented in this file.
 
+## [0.1.1] - 2026-12-29
+
+### Fixed
+- Fixed `DatabaseServer::WorkerLoop` scheduling race by holding `worker_scheduled = true` across `ProcessSessionFrame` and enforcing strict `session->mu` -> `queue_mu_` lock ordering to prevent concurrent workers on the same `ClientSession` or lock inversions.
+- Fixed `DatabaseServer::AuthorizeSession` to reset `sql_session` (rolling back active transactions and clearing prepared statements) and close the TCP connection on session expiration or user revocation.
+- Added `ServerConfig::max_control_queue_size` and `max_control_queue_bytes` bounds in `TcpServer` and closed overloaded connections in `DatabaseServer::SendFrame` instead of silently dropping responses.
+- Repaired relative `src/` links in `docs/PLACEMENT_READINESS.md`, removed reusable example passwords from `README.md`, and clarified deterministic mutational testing vs coverage-guided fuzzing in `SECURITY.md` and `docs/PLACEMENT_READINESS.md`.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added (P7-M8)

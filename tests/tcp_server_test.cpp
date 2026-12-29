@@ -152,5 +152,24 @@ TEST(TcpServerTest, SupportsIpv6LoopbackAndEnforcesTimeoutsAndConnectionLimit) {
   srv.Wait();
 }
 
+TEST(TcpServerTest, ControlQueueByteLimitRejectsOversizedSend) {
+  ServerConfig cfg;
+  cfg.bind_address = "127.0.0.1";
+  cfg.port = 0;
+  cfg.max_output_buffer_bytes = 512U;
+  cfg.max_control_queue_bytes = 512U;
+
+  TcpServer srv(cfg);
+  ASSERT_TRUE(srv.Start().ok());
+
+  std::vector<std::byte> too_big(1024U, std::byte{0x41});
+  const Status st = srv.Send(1, std::move(too_big));
+  EXPECT_FALSE(st.ok());
+  EXPECT_EQ(st.error().code(), ErrorCode::kResourceExhausted);
+
+  srv.Stop();
+  srv.Wait();
+}
+
 }  // namespace
 }  // namespace reltran::net

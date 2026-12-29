@@ -17,7 +17,7 @@
 - **Engineered a relational transactional database engine from scratch in Modern C++20** across 47 milestones (storage, B+ tree indexing, SQL engine, MVCC, WAL recovery, and TCP server), validated by **121 automated tests** across Debug, Release, ASan+UBSan, and TSan with **77.4% line / 84.8% function** GCC 13 coverage.
 - **Designed MVCC snapshot isolation with wait-for graph deadlock detection and Undo+Redo WAL**, verified via `fork()` child-process crash matrices, fault injection, and differential testing against SQLite (`sqlite3`).
 - **Identified and eliminated a 94%–96% `F_FULLFSYNC` bottleneck on read-only autocommit queries** via macOS `sample` profiling, implementing a read-only commit fast path that improved embedded prepared-lookup p50 latency **410x** (`5,101.62 us` to `12.42 us`) and 32-client TCP server throughput **212x** (`182.5` to `38,757.9 ops/s`).
-- **Built an event-driven `kqueue`/`epoll` TCP server, binary wire protocol, and C++20 SDK** with OpenSSL PBKDF2-HMAC-SHA256 (`0600` atomic store), bound-AST RBAC, reconnect-resistant auth throttling, `?` prepared statements, and **30,000** ASan+UBSan mutational fuzz executions across 6 parser/decoder targets.
+- **Built an event-driven `kqueue`/`epoll` TCP server, binary wire protocol, and C++20 SDK** with OpenSSL PBKDF2-HMAC-SHA256 (`0600` atomic store), bound-AST RBAC, reconnect-resistant auth throttling, `?` prepared statements, and **30,000** deterministic ASan+UBSan mutational test executions across 6 parser/decoder targets.
 
 ## 4. Key Design Decisions & Trade-Offs
 
@@ -31,10 +31,10 @@
 
 ## 5. Important Source Files & Code Walkthrough
 
-- Storage & Buffer Pool: [storage_engine.cpp](storage_engine.cpp), [buffer_pool.cpp](buffer_pool.cpp), [btree_index.cpp](btree_index.cpp), [slotted_page.cpp](slotted_page.cpp)
-- SQL & Optimizer: [sql_parser.cpp](sql_parser.cpp), [sql_binder.cpp](sql_binder.cpp), [query_planner.cpp](query_planner.cpp), [query_executor.cpp](query_executor.cpp)
-- MVCC & Recovery: [transaction_manager.cpp](transaction_manager.cpp), [version_store.cpp](version_store.cpp), [lock_manager.cpp](lock_manager.cpp), [wal.cpp](wal.cpp), [recovery_manager.cpp](recovery_manager.cpp)
-- Server, Auth & SDK: [tcp_server.cpp](tcp_server.cpp), [db_server.cpp](db_server.cpp), [auth.cpp](auth.cpp), [wire_protocol.cpp](wire_protocol.cpp), [client_sdk.cpp](client_sdk.cpp)
+- Storage & Buffer Pool: [src/storage_engine.cpp](../src/storage_engine.cpp), [src/buffer_pool.cpp](../src/buffer_pool.cpp), [src/btree_index.cpp](../src/btree_index.cpp), [src/slotted_page.cpp](../src/slotted_page.cpp)
+- SQL & Optimizer: [src/sql_parser.cpp](../src/sql_parser.cpp), [src/sql_binder.cpp](../src/sql_binder.cpp), [src/query_planner.cpp](../src/query_planner.cpp), [src/query_executor.cpp](../src/query_executor.cpp)
+- MVCC & Recovery: [src/transaction_manager.cpp](../src/transaction_manager.cpp), [src/version_store.cpp](../src/version_store.cpp), [src/lock_manager.cpp](../src/lock_manager.cpp), [src/wal.cpp](../src/wal.cpp), [src/recovery_manager.cpp](../src/recovery_manager.cpp)
+- Server, Auth & SDK: [src/tcp_server.cpp](../src/tcp_server.cpp), [src/db_server.cpp](../src/db_server.cpp), [src/auth.cpp](../src/auth.cpp), [src/wire_protocol.cpp](../src/wire_protocol.cpp), [src/client_sdk.cpp](../src/client_sdk.cpp)
 
 ## 6. Interview Demonstration Outlines
 
@@ -94,6 +94,6 @@
 37. **How is authorization enforced for prepared statements?** `AuthorizeBoundStatement` runs at execution time on the bound `BoundStatement` AST (not SQL keyword matching), and `AuthorizeSession` re-checks `AuthManager::GetUserRole` so dropped/demoted users are rejected immediately.
 38. **What caused the ~250 ops/s plateau in Phase 6 and how did you prove it?** `reltran_profile_bench` showed PhysicalExec was `24.38 us` and Ping RTT was `102.58 us`, while autocommit `Execute()` was `5,008 us`. macOS `sample` on `reltran_server` showed 94%–96% of worker samples inside `WalManager::CommitWalTxn` -> `__fcntl` (`F_FULLFSYNC`).
 39. **Why is `DurableUpdate` in `reltran_comparative_bench` slower than SQLite `WAL` + `synchronous=FULL`?** RelTran-DB performs `F_FULLFSYNC` on every write commit, whereas SQLite in WAL mode with `synchronous=FULL` only syncs on WAL checkpoint (requiring `synchronous=EXTRA`/`fullfsync` for per-commit `F_FULLFSYNC` on macOS).
-40. **What did the 6 mutational fuzz targets test?** 5,000 seeded mutations each (30,000 total per run under ASan+UBSan) across SQL parser, wire decoders, WAL decoders, page/slotted-page/tuple deserializers, credential store parser, and backup manifest parser.
+40. **What did the 6 deterministic mutational test targets cover?** 5,000 seeded mutations each (30,000 total per run under ASan+UBSan) across SQL parser, wire decoders, WAL decoders, page/slotted-page/tuple deserializers, credential store parser, and backup manifest parser (deterministic PRNG mutation rather than coverage-guided libFuzzer).
 41. **What sanitizers and static/dynamic checks are in CI?** Linux GCC Debug/Release, Linux Clang Release, Linux ASan+UBSan (+LSan), Linux TSan, macOS AppleClang Debug/Release, and GCC 13 `gcovr` coverage.
 42. **What is the difference between `RelTran-DB 0.1.0`, Storage `v1`, and Wire `v1`?** `0.1.0` is the software release version (`CMakeLists.txt`/`version.hpp`); Storage `v1` is the on-disk page/WAL format; Wire `v1` is the 20-byte big-endian network protocol.

@@ -138,8 +138,14 @@ void DatabaseServer::SendFrame(ConnectionId conn_id,
                                std::uint64_t req_id,
                                std::span<const std::byte> payload) {
   auto enc = EncodeFrame(type, req_id, payload);
-  if (enc.ok()) {
-    (void)tcp_server_.Send(conn_id, std::move(enc.value()));
+  if (!enc.ok()) {
+    failed_requests_.fetch_add(1, std::memory_order_relaxed);
+    tcp_server_.CloseConnection(conn_id, false);
+    return;
+  }
+  if (!tcp_server_.Send(conn_id, std::move(enc.value())).ok()) {
+    failed_requests_.fetch_add(1, std::memory_order_relaxed);
+    tcp_server_.CloseConnection(conn_id, false);
   }
 }
 
@@ -261,7 +267,6 @@ void DatabaseServer::WorkerLoop() {
     }
 
     WireFrame frame;
-    bool has_more = false;
     {
       std::lock_guard<std::mutex> slk(session->mu);
       if (session->pending_frames.empty()) {
@@ -270,27 +275,29 @@ void DatabaseServer::WorkerLoop() {
       }
       frame = std::move(session->pending_frames.front());
       session->pending_frames.pop_front();
-      has_more = !session->pending_frames.empty();
-      if (!has_more) {
-        session->worker_scheduled = false;
-      }
     }
 
     active_requests_.fetch_add(1, std::memory_order_relaxed);
     ProcessSessionFrame(session, frame);
     active_requests_.fetch_sub(1, std::memory_order_relaxed);
 
-    if (has_more) {
-      std::lock_guard<std::mutex> qlk(queue_mu_);
-      if (!stopping_.load(std::memory_order_acquire) &&
-          !session->disconnected.load(std::memory_order_acquire)) {
-        work_queue_.push_back(std::move(session));
-        queue_cv_.notify_one();
-      } else {
-        std::lock_guard<std::mutex> slk(session->mu);
+    bool requeue = false;
+    {
+      std::lock_guard<std::mutex> slk(session->mu);
+      if (stopping_.load(std::memory_order_acquire) ||
+          session->disconnected.load(std::memory_order_acquire)) {
         session->pending_frames.clear();
         session->worker_scheduled = false;
+      } else if (!session->pending_frames.empty()) {
+        std::lock_guard<std::mutex> qlk(queue_mu_);
+        work_queue_.push_back(std::move(session));
+        requeue = true;
+      } else {
+        session->worker_scheduled = false;
       }
+    }
+    if (requeue) {
+      queue_cv_.notify_one();
     }
   }
 }
@@ -300,6 +307,17 @@ bool DatabaseServer::AuthorizeSession(const std::shared_ptr<ClientSession>& sess
                                       std::uint64_t req_id,
                                       bool require_admin,
                                       auth::UserRole& effective_role) {
+  auto terminate_session = [&](std::string_view msg) {
+    session->authenticated = false;
+    session->username.clear();
+    session->role = auth::UserRole::kReadOnly;
+    session->sql_session.reset();
+    session->disconnected.store(true, std::memory_order_release);
+    failed_requests_.fetch_add(1, std::memory_order_relaxed);
+    SendError(cid, req_id, ErrorCode::kInvalidArgument, msg);
+    tcp_server_.CloseConnection(cid, true);
+  };
+
   if (!session->authenticated && !config_.allow_unauthenticated_local_dev) {
     failed_requests_.fetch_add(1, std::memory_order_relaxed);
     SendError(cid, req_id, ErrorCode::kInvalidArgument, "authentication required");
@@ -307,19 +325,13 @@ bool DatabaseServer::AuthorizeSession(const std::shared_ptr<ClientSession>& sess
   }
   if (session->authenticated && config_.session_lifetime.count() > 0 &&
       (std::chrono::steady_clock::now() - session->auth_time) > config_.session_lifetime) {
-    session->authenticated = false;
-    session->username.clear();
-    failed_requests_.fetch_add(1, std::memory_order_relaxed);
-    SendError(cid, req_id, ErrorCode::kInvalidArgument, "session expired; re-authenticate");
+    terminate_session("session expired; connection closing");
     return false;
   }
   if (session->authenticated && auth_mgr_ != nullptr) {
     const auto live_role = auth_mgr_->GetUserRole(session->username);
     if (!live_role.has_value()) {
-      session->authenticated = false;
-      session->username.clear();
-      failed_requests_.fetch_add(1, std::memory_order_relaxed);
-      SendError(cid, req_id, ErrorCode::kInvalidArgument, "user account revoked");
+      terminate_session("user account revoked; connection closing");
       return false;
     }
     session->role = *live_role;
