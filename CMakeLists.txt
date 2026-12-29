@@ -11,6 +11,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+find_package(OpenSSL REQUIRED)
+
 option(RELTRAN_BUILD_TESTS "Build RelTran-DB unit and integration tests" ON)
 option(RELTRAN_BUILD_BENCHMARKS "Build RelTran-DB microbenchmarks" ON)
 option(RELTRAN_ENABLE_ASAN "Enable AddressSanitizer" OFF)
@@ -59,6 +61,7 @@ if(RELTRAN_ENABLE_COVERAGE)
 endif()
 
 add_library(reltran_core STATIC
+  src/auth.cpp
   src/backup.cpp
   src/btree_index.cpp
   src/buffer_pool.cpp
@@ -106,6 +109,7 @@ target_include_directories(reltran_core
 target_link_libraries(reltran_core
   PUBLIC
     reltran_compile_options
+    OpenSSL::Crypto
 )
 
 add_executable(reltran_cli
@@ -169,6 +173,7 @@ if(RELTRAN_BUILD_TESTS)
 
   add_executable(reltran_tests
     tests/acid_validation_test.cpp
+    tests/auth_test.cpp
     tests/backup_restore_test.cpp
     tests/btree_index_test.cpp
     tests/buffer_pool_test.cpp
