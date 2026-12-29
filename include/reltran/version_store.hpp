@@ -86,6 +86,8 @@ class VersionStore {
 
   /// Returns true if txn_id has any uncommitted writes on table_id.
   [[nodiscard]] bool HasUncommittedWrites(TableId table_id, TxnId txn_id) const;
+  /// Returns true if txn_id has any uncommitted writes across any table.
+  [[nodiscard]] bool HasAnyUncommittedWrites(TxnId txn_id) const;
 
   /// Publishes all staged writes for txn_id to StorageEngine and sets commit_ts.
   Status CommitTxn(TxnId txn_id, Timestamp commit_ts, StorageEngine& engine);

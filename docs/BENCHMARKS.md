@@ -58,24 +58,24 @@ Executable: `./build/release/reltran_durability_bench` (macOS `F_FULLFSYNC` per 
 - `Restore`: 18.458 ms
 - `Recovery+Open` (50 txns in WAL): 23.693 ms
 
-## Client-Server & Networking Benchmarks (Phase 6 Release Build)
+## Client-Server & Networking Benchmarks (Phase 7 Optimized Release Build)
 
 Executable: `./build/release/reltran_server_bench` (loopback `127.0.0.1`, 4 worker threads, `max_connections=64`, 1,000-row table, PBKDF2-HMAC-SHA256 auth, macOS `F_FULLFSYNC` on durable writes, Apple Silicon M1).
 
 | Workload | Clients | Attempted | Succeeded | Errors | Throughput | p50 | p95 | p99 | Max |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `Connect+PBKDF2Auth` | 1 | 10 | 10 | 0 | 72.4 ops/s | 12.584ms | 15.832ms | 15.832ms | 20.557ms |
-| `PointLookup (Ordinary SQL)` | 1 | 200 | 200 | 0 | 246.5 ops/s | 4.005ms | 5.413ms | 6.983ms | 8.088ms |
-| `PointLookup (Prepared)` | 1 | 200 | 200 | 0 | 256.4 ops/s | 3.985ms | 5.018ms | 6.396ms | 7.599ms |
-| `PointLookup (Prepared)` | 2 | 400 | 400 | 0 | 253.5 ops/s | 7.936ms | 12.957ms | 19.615ms | 25.822ms |
-| `PointLookup (Prepared)` | 4 | 800 | 800 | 0 | 251.8 ops/s | 16.049ms | 26.042ms | 29.224ms | 38.081ms |
-| `PointLookup (Prepared)` | 8 | 800 | 800 | 0 | 261.9 ops/s | 31.002ms | 43.319ms | 48.075ms | 56.636ms |
-| `PointLookup (Prepared)` | 16 | 1600 | 1600 | 0 | 248.1 ops/s | 63.808ms | 82.543ms | 104.737ms | 116.011ms |
-| `PointLookup (Prepared)` | 32 | 3200 | 3200 | 0 | 238.7 ops/s | 129.334ms | 178.948ms | 221.839ms | 372.977ms |
-| `SeqScan COUNT(*)` | 4 | 80 | 80 | 0 | 243.0 ops/s | 16.079ms | 21.994ms | 23.310ms | 24.022ms |
-| `DurableWrite (Disjoint UPDATE)` | 4 | 160 | 160 | 0 | 113.9 ops/s | 34.696ms | 46.980ms | 53.858ms | 67.873ms |
-| `Mixed 80R/20W` | 4 | 200 | 200 | 0 | 191.8 ops/s | 18.060ms | 33.271ms | 91.853ms | 105.311ms |
-| `LongLivedSession (1000 ops)` | 1 | 1000 | 1000 | 0 | 235.2 ops/s | 4.044ms | 6.002ms | 8.089ms | 11.532ms |
+| `Connect+PBKDF2Auth` | 1 | 10 | 10 | 0 | 39.6 ops/s | 18.345ms | 29.794ms | 29.794ms | 79.791ms |
+| `PointLookup (Ordinary SQL)` | 1 | 200 | 200 | 0 | 5,744.2 ops/s | 0.128ms | 0.456ms | 0.807ms | 1.232ms |
+| `PointLookup (Prepared)` | 1 | 200 | 200 | 0 | 7,997.4 ops/s | 0.095ms | 0.213ms | 0.340ms | 2.407ms |
+| `PointLookup (Prepared)` | 2 | 400 | 400 | 0 | 9,674.2 ops/s | 0.103ms | 0.371ms | 2.644ms | 6.986ms |
+| `PointLookup (Prepared)` | 4 | 800 | 800 | 0 | 30,600.0 ops/s | 0.093ms | 0.295ms | 0.669ms | 1.259ms |
+| `PointLookup (Prepared)` | 8 | 800 | 800 | 0 | 35,671.4 ops/s | 0.183ms | 0.429ms | 0.641ms | 0.965ms |
+| `PointLookup (Prepared)` | 16 | 1600 | 1600 | 0 | 12,854.1 ops/s | 0.471ms | 4.717ms | 11.161ms | 26.573ms |
+| `PointLookup (Prepared)` | 32 | 3200 | 3200 | 0 | 38,757.9 ops/s | 0.747ms | 1.261ms | 2.131ms | 3.060ms |
+| `SeqScan COUNT(*)` | 4 | 80 | 80 | 0 | 13,240.6 ops/s | 0.155ms | 0.463ms | 2.552ms | 2.635ms |
+| `DurableWrite (Disjoint UPDATE)` | 4 | 160 | 160 | 0 | 87.7 ops/s | 42.023ms | 68.262ms | 120.388ms | 124.070ms |
+| `Mixed 80R/20W` | 4 | 200 | 200 | 0 | 422.6 ops/s | 0.567ms | 34.816ms | 55.147ms | 80.251ms |
+| `LongLivedSession (1000 ops)` | 1 | 1000 | 1000 | 0 | 10,633.1 ops/s | 0.067ms | 0.165ms | 0.312ms | 5.024ms |
 
-- Server totals: `9,088` completed requests, `0` failed requests, `171,019` buffer pool hits, `18` buffer pool misses, `328,544` WAL bytes, `9,788` committed transactions, `0` write conflicts.
-- Process resources: `max_rss = 7.83 MiB`, `user_cpu = 4.42s`, `sys_cpu = 4.67s`.
+- Server totals: `9,088` completed requests, `0` failed requests, `196,674` buffer pool hits, `18` buffer pool misses, `3,779,088` WAL bytes, `9,788` committed transactions, `0` write conflicts.
+- Process resources: `max_rss = 6.75 MiB`, `user_cpu = 2.04s`, `sys_cpu = 1.41s`.

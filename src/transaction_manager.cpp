@@ -78,6 +78,30 @@ Status TransactionManager::CommitWithPublisher(
   return Status::Ok();
 }
 
+Status TransactionManager::CommitReadOnly(const std::shared_ptr<TransactionContext>& txn) {
+  if (txn == nullptr) {
+    return Status::Err(ErrorCode::kInvalidArgument, "null transaction context");
+  }
+  {
+    std::lock_guard<std::mutex> txn_lock(txn->mutex);
+    if (txn->state == TxnState::kCommitted) {
+      return Status::Err(ErrorCode::kInvalidArgument, "transaction is already committed");
+    }
+    if (txn->state == TxnState::kAborted) {
+      return Status::Err(ErrorCode::kInvalidArgument,
+                         "cannot commit an aborted transaction; issue ROLLBACK");
+    }
+    txn->commit_ts = latest_commit_ts_.load(std::memory_order_acquire);
+    txn->state = TxnState::kCommitted;
+  }
+  {
+    std::lock_guard<std::mutex> reg_lock(registry_mutex_);
+    active_txns_.erase(txn->id.value());
+  }
+  committed_count_.fetch_add(1, std::memory_order_relaxed);
+  return Status::Ok();
+}
+
 Status TransactionManager::Abort(const std::shared_ptr<TransactionContext>& txn,
                                  std::string_view reason) {
   if (txn == nullptr) {
