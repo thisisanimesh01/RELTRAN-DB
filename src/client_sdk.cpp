@@ -193,4 +193,82 @@ Status ClientTransaction::Rollback() {
   return Status::Ok();
 }
 
+Result<net::PrepareRespPayload> ClientConnection::PrepareRaw(std::string_view sql) {
+  const auto req = net::EncodePrepareReq(net::PrepareReqPayload{std::string(sql)});
+  auto resp = SendAndReceive(net::WireMessageType::kPrepareReq, req);
+  if (!resp.ok()) return resp.error();
+  if (resp.value().header.type != net::WireMessageType::kPrepareResp) {
+    return Result<net::PrepareRespPayload>::Err(ErrorCode::kCorruptedData,
+                                                "unexpected prepare response");
+  }
+  return net::DecodePrepareResp(resp.value().payload);
+}
+
+Result<net::QueryResultPayload> ClientConnection::ExecutePreparedRaw(
+    std::uint64_t statement_id, std::span<const Value> params) {
+  const auto req = net::EncodeExecuteReq(
+      net::ExecuteReqPayload{statement_id, std::vector<Value>(params.begin(), params.end())});
+  auto resp = SendAndReceive(net::WireMessageType::kExecuteReq, req);
+  if (!resp.ok()) return resp.error();
+  if (resp.value().header.type != net::WireMessageType::kQueryResult) {
+    return Result<net::QueryResultPayload>::Err(ErrorCode::kCorruptedData,
+                                                "unexpected execute response");
+  }
+  return net::DecodeQueryResult(resp.value().payload);
+}
+
+Status ClientConnection::ClosePreparedRaw(std::uint64_t statement_id) {
+  const auto req = net::EncodeCloseStmtReq(net::CloseStmtReqPayload{statement_id});
+  auto resp = SendAndReceive(net::WireMessageType::kCloseStmtReq, req);
+  if (!resp.ok()) return Status(resp.error());
+  if (resp.value().header.type != net::WireMessageType::kCloseStmtResp) {
+    return Status::Err(ErrorCode::kCorruptedData, "unexpected close statement response");
+  }
+  return Status::Ok();
+}
+
+ClientPreparedStatement::~ClientPreparedStatement() { (void)Close(); }
+
+ClientPreparedStatement::ClientPreparedStatement(ClientPreparedStatement&& other) noexcept
+    : conn_(std::exchange(other.conn_, nullptr)),
+      statement_id_(std::exchange(other.statement_id_, 0)),
+      param_count_(std::exchange(other.param_count_, 0)),
+      closed_(std::exchange(other.closed_, true)) {}
+
+ClientPreparedStatement& ClientPreparedStatement::operator=(
+    ClientPreparedStatement&& other) noexcept {
+  if (this != &other) {
+    (void)Close();
+    conn_ = std::exchange(other.conn_, nullptr);
+    statement_id_ = std::exchange(other.statement_id_, 0);
+    param_count_ = std::exchange(other.param_count_, 0);
+    closed_ = std::exchange(other.closed_, true);
+  }
+  return *this;
+}
+
+Result<ClientPreparedStatement> ClientPreparedStatement::Prepare(ClientConnection& conn,
+                                                                 std::string_view sql) {
+  auto resp = conn.PrepareRaw(sql);
+  if (!resp.ok()) return resp.error();
+  ClientPreparedStatement stmt(&conn, resp.value().statement_id, resp.value().param_count);
+  stmt.closed_ = false;
+  return stmt;
+}
+
+Result<net::QueryResultPayload> ClientPreparedStatement::Execute(std::span<const Value> params) {
+  if (conn_ == nullptr || closed_) {
+    return Result<net::QueryResultPayload>::Err(ErrorCode::kInvalidArgument,
+                                                "prepared statement is closed");
+  }
+  return conn_->ExecutePreparedRaw(statement_id_, params);
+}
+
+Status ClientPreparedStatement::Close() {
+  if (conn_ == nullptr || closed_) return Status::Ok();
+  closed_ = true;
+  if (!conn_->IsConnected()) return Status::Ok();
+  return conn_->ClosePreparedRaw(statement_id_);
+}
+
 }  // namespace reltran::client

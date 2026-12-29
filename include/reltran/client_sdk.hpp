@@ -42,6 +42,11 @@ class ClientConnection {
   Status Ping();
   void Close() noexcept;
 
+  [[nodiscard]] Result<net::PrepareRespPayload> PrepareRaw(std::string_view sql);
+  [[nodiscard]] Result<net::QueryResultPayload> ExecutePreparedRaw(
+      std::uint64_t statement_id, std::span<const Value> params);
+  Status ClosePreparedRaw(std::uint64_t statement_id);
+
   [[nodiscard]] bool IsConnected() const noexcept { return sock_.IsValid(); }
   [[nodiscard]] const std::string& AuthenticatedRole() const noexcept { return role_; }
   [[nodiscard]] const std::string& ServerBanner() const noexcept { return server_banner_; }
@@ -86,6 +91,38 @@ class ClientTransaction {
   ClientConnection* conn_{nullptr};
   bool finished_{false};
   bool commit_indeterminate_{false};
+};
+
+/// RAII handle for a server-side prepared statement.
+class ClientPreparedStatement {
+ public:
+  ClientPreparedStatement() noexcept = default;
+  ~ClientPreparedStatement();
+
+  ClientPreparedStatement(const ClientPreparedStatement&) = delete;
+  ClientPreparedStatement& operator=(const ClientPreparedStatement&) = delete;
+  ClientPreparedStatement(ClientPreparedStatement&& other) noexcept;
+  ClientPreparedStatement& operator=(ClientPreparedStatement&& other) noexcept;
+
+  [[nodiscard]] static Result<ClientPreparedStatement> Prepare(ClientConnection& conn,
+                                                               std::string_view sql);
+
+  [[nodiscard]] Result<net::QueryResultPayload> Execute(std::span<const Value> params);
+  Status Close();
+
+  [[nodiscard]] std::uint64_t StatementId() const noexcept { return statement_id_; }
+  [[nodiscard]] std::uint32_t ParamCount() const noexcept { return param_count_; }
+
+ private:
+  ClientPreparedStatement(ClientConnection* conn,
+                          std::uint64_t id,
+                          std::uint32_t param_count) noexcept
+      : conn_(conn), statement_id_(id), param_count_(param_count) {}
+
+  ClientConnection* conn_{nullptr};
+  std::uint64_t statement_id_{0};
+  std::uint32_t param_count_{0};
+  bool closed_{true};
 };
 
 }  // namespace reltran::client

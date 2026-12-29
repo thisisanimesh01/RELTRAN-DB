@@ -40,6 +40,10 @@ struct BoundLiteral {
   Value value;
 };
 
+struct BoundParam {
+  std::size_t index{0};
+};
+
 struct BoundColumnRef {
   std::string table_alias;
   std::string column_name;
@@ -75,6 +79,7 @@ struct BoundScalarFunc {
 
 struct BoundExpr {
   using Node = std::variant<BoundLiteral,
+                            BoundParam,
                             BoundColumnRef,
                             BoundUnary,
                             BoundBinary,
@@ -115,6 +120,7 @@ struct BoundDropIndex {
 struct BoundInsert {
   TableMetadata table;
   std::vector<std::vector<Value>> rows;  // Normalized to full table schema column order
+  std::vector<std::vector<BoundExprPtr>> expr_rows;  // Non-empty when prepared with params
 };
 
 struct BoundAssignment {
@@ -198,11 +204,16 @@ struct BoundStatement {
                             BoundRollback,
                             BoundCheckpoint>;
   Node node;
+  std::size_t param_count{0};
 };
 
 /// Binds an AST Statement against Catalog metadata and validates all types and semantics.
 [[nodiscard]] Result<std::unique_ptr<BoundStatement>> BindStatement(const Statement& stmt,
                                                                     const Catalog& catalog);
+
+/// Binds concrete parameter values into a prepared BoundStatement template without SQL string concatenation.
+[[nodiscard]] Result<std::unique_ptr<BoundStatement>> BindPreparedParams(
+    const BoundStatement& tmpl, std::span<const Value> params);
 
 /// Evaluates a scalar BoundExpr against a tuple row (no aggregates).
 [[nodiscard]] Result<Value> EvalBoundExpr(const BoundExpr& expr, std::span<const Value> row);

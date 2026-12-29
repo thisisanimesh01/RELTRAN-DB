@@ -4,6 +4,11 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P6-M6)
+- Implemented parameterized prepared statements (`?` placeholder) across `sql_lexer`, `sql_ast` (`ParamExpr`), `sql_parser`, `sql_binder` (`BoundParam` + `BindPreparedParams` type/NULL validation without string concatenation), and `Session::Prepare`/`ExecutePrepared`/`ClosePrepared` with bounded cache (`64`) and `Catalog::SchemaVersion()` schema-change invalidation.
+- Wired `kPrepareReq`/`kPrepareResp`/`kExecuteReq`/`kCloseStmtReq`/`kCloseStmtResp` in `DatabaseServer` (enforcing execution-time RBAC authorization) and `ClientPreparedStatement` in `reltran_client_sdk`.
+- Added `tests/prepared_statement_test.cpp`.
+
 ### Added (P6-M5)
 - Implemented `reltran_client_sdk` (`client_sdk.hpp`, `client_sdk.cpp`) with RAII `ClientConnection`, `ClientConfig`, and `ClientTransaction`.
 - Implemented standalone `reltran_client` CLI (`src/client_main.cpp`) with `--host`, `--port` (default `7432`), `--user`, no-echo password input / `RELTRAN_PASSWORD`, `-c`/`-f`/REPL, table and `--json` output, and non-interactive exit codes.

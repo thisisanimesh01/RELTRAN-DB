@@ -131,6 +131,12 @@ Result<BoundExprPtr> BindExpression(const Expr& expr, BindExprContext& ctx) {
           out->result_type = node.value.Type();
           out->node = BoundLiteral{node.value};
           return out;
+        } else if constexpr (std::is_same_v<T, ParamExpr>) {
+          auto out = std::make_unique<BoundExpr>();
+          out->loc = expr.loc;
+          out->result_type = std::nullopt;
+          out->node = BoundParam{node.index};
+          return out;
         } else if constexpr (std::is_same_v<T, StarExpr>) {
           return BindError(expr.loc, "unexpected '*' in scalar expression");
         } else if constexpr (std::is_same_v<T, ColumnRefExpr>) {
@@ -381,7 +387,8 @@ BoundExprPtr CloneBoundExpr(const BoundExpr& expr) {
   std::visit(
       [&](const auto& n) {
         using T = std::decay_t<decltype(n)>;
-        if constexpr (std::is_same_v<T, BoundLiteral> || std::is_same_v<T, BoundColumnRef>) {
+        if constexpr (std::is_same_v<T, BoundLiteral> || std::is_same_v<T, BoundParam> ||
+                      std::is_same_v<T, BoundColumnRef>) {
           copy->node = n;
         } else if constexpr (std::is_same_v<T, BoundUnary>) {
           copy->node = BoundUnary{n.op, CloneBoundExpr(*n.operand)};
@@ -402,6 +409,7 @@ BoundExprPtr CloneBoundExpr(const BoundExpr& expr) {
 Result<std::unique_ptr<BoundStatement>> BindStatement(const Statement& stmt,
                                                       const Catalog& catalog) {
   auto out = std::make_unique<BoundStatement>();
+  out->param_count = stmt.param_count;
 
   if (const auto* ct = std::get_if<CreateTableStmt>(&stmt.node)) {
     if (const Status s = ValidateIdentifier(ct->table_name); !s.ok()) return s.error();
@@ -490,44 +498,72 @@ Result<std::unique_ptr<BoundStatement>> BindStatement(const Statement& stmt,
     BindExprContext ctx{empty_scope, false, false};
 
     std::vector<std::vector<Value>> bound_rows;
-    bound_rows.reserve(ins->values_rows.size());
+    std::vector<std::vector<BoundExprPtr>> expr_rows;
+    if (stmt.param_count == 0) {
+      bound_rows.reserve(ins->values_rows.size());
+    } else {
+      expr_rows.reserve(ins->values_rows.size());
+    }
 
     for (const auto& raw_row : ins->values_rows) {
       if (raw_row.size() != col_mapping.size()) {
         return BindError(stmt.loc, "INSERT value count does not match column count");
       }
-      std::vector<Value> full_row(cols.size(), Value::Null());
-      for (std::size_t i = 0; i < raw_row.size(); ++i) {
-        auto be = BindExpression(*raw_row[i], ctx);
-        if (!be.ok()) return be.error();
-        auto val = EvalBoundExpr(*be.value(), {});
-        if (!val.ok()) return val.error();
+      if (stmt.param_count == 0) {
+        std::vector<Value> full_row(cols.size(), Value::Null());
+        for (std::size_t i = 0; i < raw_row.size(); ++i) {
+          auto be = BindExpression(*raw_row[i], ctx);
+          if (!be.ok()) return be.error();
+          auto val = EvalBoundExpr(*be.value(), {});
+          if (!val.ok()) return val.error();
 
-        const std::size_t target_idx = col_mapping[i];
-        const Column& target_col = cols[target_idx];
-        if (!CanAssign(val.value().Type(), target_col.type)) {
-          return BindError(raw_row[i]->loc,
-                           "incompatible value type for column '" + target_col.name + "'");
+          const std::size_t target_idx = col_mapping[i];
+          const Column& target_col = cols[target_idx];
+          if (!CanAssign(val.value().Type(), target_col.type)) {
+            return BindError(raw_row[i]->loc,
+                             "incompatible value type for column '" + target_col.name + "'");
+          }
+          auto casted = CastValue(val.value(), target_col.type);
+          if (!casted.ok()) return casted.error();
+          if (casted.value().IsNull() && !target_col.nullable) {
+            return BindError(raw_row[i]->loc,
+                             "NULL value for NOT NULL column '" + target_col.name + "'");
+          }
+          full_row[target_idx] = std::move(casted.value());
         }
-        auto casted = CastValue(val.value(), target_col.type);
-        if (!casted.ok()) return casted.error();
-        if (casted.value().IsNull() && !target_col.nullable) {
-          return BindError(raw_row[i]->loc,
-                           "NULL value for NOT NULL column '" + target_col.name + "'");
+        // Verify omitted columns are nullable.
+        for (std::size_t c = 0; c < cols.size(); ++c) {
+          if (full_row[c].IsNull() && !cols[c].nullable) {
+            return BindError(stmt.loc,
+                             "missing value for NOT NULL column '" + cols[c].name + "'");
+          }
         }
-        full_row[target_idx] = std::move(casted.value());
+        bound_rows.push_back(std::move(full_row));
+      } else {
+        std::vector<BoundExprPtr> full_expr_row(cols.size());
+        for (std::size_t i = 0; i < raw_row.size(); ++i) {
+          auto be = BindExpression(*raw_row[i], ctx);
+          if (!be.ok()) return be.error();
+          const std::size_t target_idx = col_mapping[i];
+          const Column& target_col = cols[target_idx];
+          if (be.value()->result_type.has_value() &&
+              !CanAssign(be.value()->result_type, target_col.type)) {
+            return BindError(raw_row[i]->loc,
+                             "incompatible value type for column '" + target_col.name + "'");
+          }
+          full_expr_row[target_idx] = std::move(be.value());
+        }
+        for (std::size_t c = 0; c < cols.size(); ++c) {
+          if (full_expr_row[c] == nullptr && !cols[c].nullable) {
+            return BindError(stmt.loc,
+                             "missing value for NOT NULL column '" + cols[c].name + "'");
+          }
+        }
+        expr_rows.push_back(std::move(full_expr_row));
       }
-      // Verify omitted columns are nullable.
-      for (std::size_t c = 0; c < cols.size(); ++c) {
-        if (full_row[c].IsNull() && !cols[c].nullable) {
-          return BindError(stmt.loc,
-                           "missing value for NOT NULL column '" + cols[c].name + "'");
-        }
-      }
-      bound_rows.push_back(std::move(full_row));
     }
 
-    out->node = BoundInsert{tmeta, std::move(bound_rows)};
+    out->node = BoundInsert{tmeta, std::move(bound_rows), std::move(expr_rows)};
     return out;
   }
 
@@ -794,6 +830,9 @@ Result<Value> EvalBoundExpr(const BoundExpr& expr, std::span<const Value> row) {
         using T = std::decay_t<decltype(node)>;
         if constexpr (std::is_same_v<T, BoundLiteral>) {
           return node.value;
+        } else if constexpr (std::is_same_v<T, BoundParam>) {
+          return Result<Value>::Err(ErrorCode::kInvalidArgument,
+                                    "unbound parameter '?' in SQL statement");
         } else if constexpr (std::is_same_v<T, BoundColumnRef>) {
           if (node.column_index >= row.size()) {
             return Result<Value>::Err(ErrorCode::kOutOfRange, "column index out of row bounds");
@@ -876,6 +915,241 @@ Result<TriBool> EvalBoundPredicate(const BoundExpr& expr, std::span<const Value>
     return Result<TriBool>::Err(ErrorCode::kInvalidArgument, "predicate did not return BOOLEAN");
   }
   return v.value().AsBool() ? TriBool::kTrue : TriBool::kFalse;
+}
+
+namespace {
+
+Result<BoundExprPtr> SubstituteParamsInExpr(const BoundExpr& expr,
+                                            std::span<const Value> params,
+                                            std::optional<ColumnType> expected_type) {
+  auto copy = std::make_unique<BoundExpr>();
+  copy->loc = expr.loc;
+  copy->result_type = expr.result_type;
+
+  return std::visit(
+      [&](const auto& n) -> Result<BoundExprPtr> {
+        using T = std::decay_t<decltype(n)>;
+        if constexpr (std::is_same_v<T, BoundLiteral> || std::is_same_v<T, BoundColumnRef>) {
+          copy->node = n;
+          return std::move(copy);
+        } else if constexpr (std::is_same_v<T, BoundParam>) {
+          if (n.index >= params.size()) {
+            return Result<BoundExprPtr>::Err(ErrorCode::kInvalidArgument,
+                                             "parameter index out of range");
+          }
+          Value val = params[n.index];
+          if (expected_type.has_value() && !val.IsNull()) {
+            auto casted = CastValue(val, *expected_type);
+            if (!casted.ok()) return casted.error();
+            val = std::move(casted.value());
+          }
+          copy->result_type = val.Type();
+          copy->node = BoundLiteral{std::move(val)};
+          return std::move(copy);
+        } else if constexpr (std::is_same_v<T, BoundUnary>) {
+          std::optional<ColumnType> op_exp =
+              (n.op == UnaryOp::kNot) ? std::optional<ColumnType>(ColumnType::kBoolean) : expected_type;
+          auto op = SubstituteParamsInExpr(*n.operand, params, op_exp);
+          if (!op.ok()) return op.error();
+          if (!copy->result_type.has_value() && n.op != UnaryOp::kNot) {
+            copy->result_type = op.value()->result_type;
+          }
+          copy->node = BoundUnary{n.op, std::move(op.value())};
+          return std::move(copy);
+        } else if constexpr (std::is_same_v<T, BoundIsNull>) {
+          auto op = SubstituteParamsInExpr(*n.operand, params, std::nullopt);
+          if (!op.ok()) return op.error();
+          copy->node = BoundIsNull{std::move(op.value()), n.is_not_null};
+          return std::move(copy);
+        } else if constexpr (std::is_same_v<T, BoundAggregate>) {
+          BoundExprPtr arg;
+          if (n.arg != nullptr) {
+            auto a = SubstituteParamsInExpr(*n.arg, params, std::nullopt);
+            if (!a.ok()) return a.error();
+            arg = std::move(a.value());
+          }
+          copy->node = BoundAggregate{n.kind, std::move(arg)};
+          return std::move(copy);
+        } else if constexpr (std::is_same_v<T, BoundScalarFunc>) {
+          auto a = SubstituteParamsInExpr(*n.arg, params, std::nullopt);
+          if (!a.ok()) return a.error();
+          copy->node = BoundScalarFunc{n.kind, std::move(a.value())};
+          return std::move(copy);
+        } else if constexpr (std::is_same_v<T, BoundBinary>) {
+          std::optional<ColumnType> l_exp = n.right->result_type;
+          std::optional<ColumnType> r_exp = n.left->result_type;
+          if (n.op == BinaryOp::kAnd || n.op == BinaryOp::kOr) {
+            l_exp = ColumnType::kBoolean;
+            r_exp = ColumnType::kBoolean;
+          }
+          auto l = SubstituteParamsInExpr(*n.left, params, l_exp);
+          if (!l.ok()) return l.error();
+          auto r = SubstituteParamsInExpr(*n.right, params, r_exp);
+          if (!r.ok()) return r.error();
+          copy->node = BoundBinary{n.op, std::move(l.value()), std::move(r.value())};
+          return std::move(copy);
+        }
+        return Result<BoundExprPtr>::Err(ErrorCode::kInternalError, "unhandled BoundExpr");
+      },
+      expr.node);
+}
+
+Result<BoundSelect> SubstituteSelectParams(const BoundSelect& src,
+                                           std::span<const Value> params) {
+  BoundSelect dst;
+  dst.distinct = src.distinct;
+  dst.has_aggregates = src.has_aggregates;
+  dst.tables = src.tables;
+  dst.limit = src.limit;
+  dst.offset = src.offset;
+
+  dst.joins.reserve(src.joins.size());
+  for (const auto& j : src.joins) {
+    BoundExprPtr on_cond;
+    if (j.on_condition != nullptr) {
+      auto on = SubstituteParamsInExpr(*j.on_condition, params, ColumnType::kBoolean);
+      if (!on.ok()) return on.error();
+      on_cond = std::move(on.value());
+    }
+    dst.joins.push_back(BoundJoin{j.type, j.right, std::move(on_cond)});
+  }
+  dst.projections.reserve(src.projections.size());
+  for (const auto& item : src.projections) {
+    auto e = SubstituteParamsInExpr(*item.expr, params, std::nullopt);
+    if (!e.ok()) return e.error();
+    dst.projections.push_back(BoundProjection{item.output_name, std::move(e.value())});
+  }
+  if (src.where != nullptr) {
+    auto w = SubstituteParamsInExpr(*src.where, params, ColumnType::kBoolean);
+    if (!w.ok()) return w.error();
+    dst.where = std::move(w.value());
+  }
+  for (const auto& g : src.group_by) {
+    auto ge = SubstituteParamsInExpr(*g, params, std::nullopt);
+    if (!ge.ok()) return ge.error();
+    dst.group_by.push_back(std::move(ge.value()));
+  }
+  if (src.having != nullptr) {
+    auto h = SubstituteParamsInExpr(*src.having, params, ColumnType::kBoolean);
+    if (!h.ok()) return h.error();
+    dst.having = std::move(h.value());
+  }
+  for (const auto& ob : src.order_by) {
+    auto oe = SubstituteParamsInExpr(*ob.expr, params, std::nullopt);
+    if (!oe.ok()) return oe.error();
+    dst.order_by.push_back(BoundOrderBy{std::move(oe.value()), ob.desc});
+  }
+  return dst;
+}
+
+}  // namespace
+
+Result<std::unique_ptr<BoundStatement>> BindPreparedParams(const BoundStatement& tmpl,
+                                                           std::span<const Value> params) {
+  if (params.size() != tmpl.param_count) {
+    return Result<std::unique_ptr<BoundStatement>>::Err(
+        ErrorCode::kInvalidArgument,
+        "prepared statement parameter count mismatch: expected " +
+            std::to_string(tmpl.param_count) + ", got " + std::to_string(params.size()));
+  }
+
+  auto out = std::make_unique<BoundStatement>();
+  out->param_count = 0;
+
+  if (const auto* ins = std::get_if<BoundInsert>(&tmpl.node)) {
+    BoundInsert dst;
+    dst.table = ins->table;
+    if (ins->expr_rows.empty()) {
+      dst.rows = ins->rows;
+    } else {
+      const auto& cols = ins->table.schema.Columns();
+      dst.rows.reserve(ins->expr_rows.size());
+      for (const auto& erow : ins->expr_rows) {
+        std::vector<Value> full_row(cols.size(), Value::Null());
+        for (std::size_t c = 0; c < cols.size(); ++c) {
+          if (erow[c] == nullptr) continue;
+          auto e = SubstituteParamsInExpr(*erow[c], params, cols[c].type);
+          if (!e.ok()) return e.error();
+          auto val = EvalBoundExpr(*e.value(), {});
+          if (!val.ok()) return val.error();
+          if (!CanAssign(val.value().Type(), cols[c].type)) {
+            return Result<std::unique_ptr<BoundStatement>>::Err(
+                ErrorCode::kInvalidArgument,
+                "incompatible value type for column '" + cols[c].name + "'");
+          }
+          auto casted = CastValue(val.value(), cols[c].type);
+          if (!casted.ok()) return casted.error();
+          if (casted.value().IsNull() && !cols[c].nullable) {
+            return Result<std::unique_ptr<BoundStatement>>::Err(
+                ErrorCode::kInvalidArgument,
+                "NULL value for NOT NULL column '" + cols[c].name + "'");
+          }
+          full_row[c] = std::move(casted.value());
+        }
+        dst.rows.push_back(std::move(full_row));
+      }
+    }
+    out->node = std::move(dst);
+    return out;
+  }
+
+  if (const auto* upd = std::get_if<BoundUpdate>(&tmpl.node)) {
+    BoundUpdate dst;
+    dst.table = upd->table;
+    for (const auto& a : upd->assignments) {
+      auto e = SubstituteParamsInExpr(*a.value, params, a.column_type);
+      if (!e.ok()) return e.error();
+      if (const auto* lit = std::get_if<BoundLiteral>(&e.value()->node)) {
+        if (lit->value.IsNull() && !a.nullable) {
+          return Result<std::unique_ptr<BoundStatement>>::Err(
+              ErrorCode::kInvalidArgument,
+              "NULL value for NOT NULL column '" + a.column_name + "'");
+        }
+      }
+      dst.assignments.push_back(
+          BoundAssignment{a.column_index, a.column_name, a.column_type, a.nullable, std::move(e.value())});
+    }
+    if (upd->where != nullptr) {
+      auto w = SubstituteParamsInExpr(*upd->where, params, ColumnType::kBoolean);
+      if (!w.ok()) return w.error();
+      dst.where = std::move(w.value());
+    }
+    out->node = std::move(dst);
+    return out;
+  }
+
+  if (const auto* del = std::get_if<BoundDelete>(&tmpl.node)) {
+    BoundDelete dst;
+    dst.table = del->table;
+    if (del->where != nullptr) {
+      auto w = SubstituteParamsInExpr(*del->where, params, ColumnType::kBoolean);
+      if (!w.ok()) return w.error();
+      dst.where = std::move(w.value());
+    }
+    out->node = std::move(dst);
+    return out;
+  }
+
+  if (const auto* sel = std::get_if<BoundSelect>(&tmpl.node)) {
+    auto s = SubstituteSelectParams(*sel, params);
+    if (!s.ok()) return s.error();
+    out->node = std::move(s.value());
+    return out;
+  }
+
+  if (const auto* exp = std::get_if<BoundExplain>(&tmpl.node)) {
+    if (exp->inner == nullptr) {
+      return Result<std::unique_ptr<BoundStatement>>::Err(ErrorCode::kInvalidArgument,
+                                                          "invalid EXPLAIN inner statement");
+    }
+    auto inner = BindPreparedParams(*exp->inner, params);
+    if (!inner.ok()) return inner.error();
+    out->node = BoundExplain{exp->analyze, std::move(inner.value())};
+    return out;
+  }
+
+  return Result<std::unique_ptr<BoundStatement>>::Err(
+      ErrorCode::kInvalidArgument, "statement type does not support prepared parameters");
 }
 
 }  // namespace reltran::sql

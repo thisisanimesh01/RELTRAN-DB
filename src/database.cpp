@@ -119,6 +119,85 @@ Result<std::vector<ExecutionResult>> Session::ExecuteScriptAuthorized(
   return results;
 }
 
+Result<Session::PreparedInfo> Session::Prepare(std::string_view sql) {
+  constexpr std::size_t kMaxPreparedStatements = 64U;
+  auto db = impl_.lock();
+  if (!db || db->closed.load(std::memory_order_acquire)) {
+    return Result<PreparedInfo>::Err(ErrorCode::kInvalidArgument, "Database is closed");
+  }
+  if (db->failed_closed.load(std::memory_order_acquire)) {
+    return Result<PreparedInfo>::Err(
+        ErrorCode::kIoError,
+        "Database is in fail-closed state after an unrecoverable storage error");
+  }
+  if (prepared_stmts_.size() >= kMaxPreparedStatements) {
+    return Result<PreparedInfo>::Err(ErrorCode::kResourceExhausted,
+                                     "session prepared statement cache limit reached");
+  }
+
+  auto ast_res = ParseStatement(sql);
+  if (!ast_res.ok()) return ast_res.error();
+  const std::uint64_t sver = db->engine->GetCatalog().SchemaVersion();
+  auto bound_res = BindStatement(*ast_res.value(), db->engine->GetCatalog());
+  if (!bound_res.ok()) return bound_res.error();
+
+  const std::uint64_t id = next_prepared_id_++;
+  const std::size_t pcnt = ast_res.value()->param_count;
+  PreparedEntry entry;
+  entry.ast = std::move(ast_res.value());
+  entry.bound_template = std::move(bound_res.value());
+  entry.schema_version = sver;
+  entry.param_count = pcnt;
+  prepared_stmts_.emplace(id, std::move(entry));
+  return PreparedInfo{id, pcnt};
+}
+
+Result<ExecutionResult> Session::ExecutePrepared(
+    std::uint64_t statement_id,
+    std::span<const Value> params,
+    const std::function<Status(const BoundStatement&)>& authorizer) {
+  auto db = impl_.lock();
+  if (!db || db->closed.load(std::memory_order_acquire)) {
+    return Result<ExecutionResult>::Err(ErrorCode::kInvalidArgument, "Database is closed");
+  }
+  if (db->failed_closed.load(std::memory_order_acquire)) {
+    return Result<ExecutionResult>::Err(
+        ErrorCode::kIoError,
+        "Database is in fail-closed state after an unrecoverable storage error");
+  }
+
+  auto it = prepared_stmts_.find(statement_id);
+  if (it == prepared_stmts_.end()) {
+    return Result<ExecutionResult>::Err(ErrorCode::kNotFound, "prepared statement not found");
+  }
+
+  // Rebind automatically if schema changed since Prepare().
+  const std::uint64_t cur_sver = db->engine->GetCatalog().SchemaVersion();
+  if (it->second.schema_version != cur_sver) {
+    auto rebound = BindStatement(*it->second.ast, db->engine->GetCatalog());
+    if (!rebound.ok()) return rebound.error();
+    it->second.bound_template = std::move(rebound.value());
+    it->second.schema_version = cur_sver;
+  }
+
+  auto bound_params_res = BindPreparedParams(*it->second.bound_template, params);
+  if (!bound_params_res.ok()) return bound_params_res.error();
+
+  if (authorizer) {
+    if (const Status auth_s = authorizer(*bound_params_res.value()); !auth_s.ok()) {
+      return auth_s.error();
+    }
+  }
+  return ExecuteBound(*bound_params_res.value(), *db);
+}
+
+Status Session::ClosePrepared(std::uint64_t statement_id) {
+  if (prepared_stmts_.erase(statement_id) == 0U) {
+    return Status::Err(ErrorCode::kNotFound, "prepared statement not found");
+  }
+  return Status::Ok();
+}
+
 Result<ExecutionResult> Session::ExecuteBound(const BoundStatement& stmt,
                                               detail::DatabaseImpl& db) {
   if (db.closed.load(std::memory_order_acquire)) {

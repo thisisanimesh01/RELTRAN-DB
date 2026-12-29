@@ -20,6 +20,7 @@ class Parser {
     }
     auto stmt = ParseStatementNode();
     if (!stmt.ok()) return stmt.error();
+    stmt.value()->param_count = next_param_index_;
 
     if (Check(TokenType::kSemicolon)) {
       Advance();
@@ -703,6 +704,9 @@ class Parser {
     if (Match(TokenType::kNull)) {
       return MakeExpr(tok.loc, LiteralExpr{Value::Null()});
     }
+    if (Match(TokenType::kQuestion)) {
+      return MakeExpr(tok.loc, ParamExpr{next_param_index_++});
+    }
     if (Match(TokenType::kTrue)) {
       return MakeExpr(tok.loc, LiteralExpr{Value::Bool(true)});
     }
@@ -789,6 +793,7 @@ class Parser {
   std::size_t pos_{0};
   std::size_t depth_{0};
   std::size_t ast_nodes_{0};
+  std::size_t next_param_index_{0};
 };
 
 }  // namespace

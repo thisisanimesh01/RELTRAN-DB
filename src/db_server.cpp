@@ -369,6 +369,103 @@ void DatabaseServer::ProcessSessionFrame(const std::shared_ptr<ClientSession>& s
     return;
   }
 
+  if (frame.header.type == WireMessageType::kPrepareReq ||
+      frame.header.type == WireMessageType::kExecuteReq ||
+      frame.header.type == WireMessageType::kCloseStmtReq) {
+    if (!session->authenticated && !config_.allow_unauthenticated_local_dev) {
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      SendError(cid, req_id, ErrorCode::kInvalidArgument, "authentication required");
+      return;
+    }
+    if (session->authenticated && config_.session_lifetime.count() > 0 &&
+        (std::chrono::steady_clock::now() - session->auth_time) > config_.session_lifetime) {
+      session->authenticated = false;
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      SendError(cid, req_id, ErrorCode::kInvalidArgument, "session expired; re-authenticate");
+      return;
+    }
+    if (db_->IsFailedClosed()) {
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      SendError(cid, req_id, ErrorCode::kIoError, "database is in fail-closed state");
+      return;
+    }
+
+    if (frame.header.type == WireMessageType::kPrepareReq) {
+      auto preq = DecodePrepareReq(frame.payload);
+      if (!preq.ok()) {
+        failed_requests_.fetch_add(1, std::memory_order_relaxed);
+        SendError(cid, req_id, preq.error().code(), preq.error().message());
+        return;
+      }
+      auto pres = session->sql_session->Prepare(preq.value().sql);
+      if (!pres.ok()) {
+        failed_requests_.fetch_add(1, std::memory_order_relaxed);
+        SendError(cid, req_id, pres.error().code(), pres.error().message());
+        return;
+      }
+      const auto resp = EncodePrepareResp(PrepareRespPayload{
+          pres.value().statement_id,
+          static_cast<std::uint32_t>(pres.value().param_count),
+          {}});
+      SendFrame(cid, WireMessageType::kPrepareResp, req_id, resp);
+      completed_requests_.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+
+    if (frame.header.type == WireMessageType::kExecuteReq) {
+      auto ereq = DecodeExecuteReq(frame.payload);
+      if (!ereq.ok()) {
+        failed_requests_.fetch_add(1, std::memory_order_relaxed);
+        SendError(cid, req_id, ereq.error().code(), ereq.error().message());
+        return;
+      }
+      const auth::UserRole effective_role =
+          session->authenticated ? session->role : auth::UserRole::kAdmin;
+      auto exec_res = session->sql_session->ExecutePrepared(
+          ereq.value().statement_id,
+          ereq.value().params,
+          [effective_role](const sql::BoundStatement& bound) {
+            return auth::AuthorizeBoundStatement(effective_role, bound);
+          });
+      if (!exec_res.ok()) {
+        failed_requests_.fetch_add(1, std::memory_order_relaxed);
+        SendError(cid, req_id, exec_res.error().code(), exec_res.error().message());
+        return;
+      }
+      QueryResultPayload qr;
+      qr.column_names = std::move(exec_res.value().column_names);
+      qr.rows = std::move(exec_res.value().rows);
+      qr.affected_rows = exec_res.value().affected_rows;
+      qr.message = std::move(exec_res.value().message);
+      qr.explain_text = std::move(exec_res.value().explain_text);
+      auto enc = EncodeQueryResult(qr);
+      if (!enc.ok()) {
+        failed_requests_.fetch_add(1, std::memory_order_relaxed);
+        SendError(cid, req_id, enc.error().code(), enc.error().message());
+        return;
+      }
+      SendFrame(cid, WireMessageType::kQueryResult, req_id, enc.value());
+      completed_requests_.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+
+    auto creq = DecodeCloseStmtReq(frame.payload);
+    if (!creq.ok()) {
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      SendError(cid, req_id, creq.error().code(), creq.error().message());
+      return;
+    }
+    const Status cs = session->sql_session->ClosePrepared(creq.value().statement_id);
+    if (!cs.ok()) {
+      failed_requests_.fetch_add(1, std::memory_order_relaxed);
+      SendError(cid, req_id, cs.error().code(), cs.error().message());
+      return;
+    }
+    SendFrame(cid, WireMessageType::kCloseStmtResp, req_id, {});
+    completed_requests_.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+
   failed_requests_.fetch_add(1, std::memory_order_relaxed);
   SendError(cid, req_id, ErrorCode::kInvalidArgument, "unsupported wire message in current state");
 }

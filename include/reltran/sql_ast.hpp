@@ -41,6 +41,10 @@ struct LiteralExpr {
   Value value;
 };
 
+struct ParamExpr {
+  std::size_t index{0};
+};
+
 struct ColumnRefExpr {
   std::optional<std::string> table_qualifier;
   std::string column_name;
@@ -73,6 +77,7 @@ struct FunctionCallExpr {
 
 struct Expr {
   using Node = std::variant<LiteralExpr,
+                            ParamExpr,
                             ColumnRefExpr,
                             StarExpr,
                             UnaryExpr,
@@ -81,6 +86,7 @@ struct Expr {
                             FunctionCallExpr>;
   SourceLocation loc;
   Node node;
+  std::size_t param_count{0};
 };
 
 struct ColumnDef {
@@ -208,6 +214,7 @@ struct Statement {
                             CheckpointStmt>;
   SourceLocation loc;
   Node node;
+  std::size_t param_count{0};
 };
 
 }  // namespace reltran::sql
