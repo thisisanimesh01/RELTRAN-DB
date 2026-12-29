@@ -36,6 +36,8 @@ struct ServerConfig {
   std::chrono::milliseconds slow_query_threshold{0};
   std::size_t worker_threads{4};
   std::size_t max_work_queue_size{512};
+  std::size_t max_control_queue_size{4096};
+  std::size_t max_control_queue_bytes{64ULL * 1024ULL * 1024ULL};
 
   [[nodiscard]] Status Validate() const;
 };
@@ -152,6 +154,7 @@ class TcpServer {
 
   std::mutex ctrl_mutex_;
   std::queue<ControlCommand> ctrl_queue_;
+  std::size_t ctrl_queue_bytes_{0};
 };
 
 }  // namespace reltran::net

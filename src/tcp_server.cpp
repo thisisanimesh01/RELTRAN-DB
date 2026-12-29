@@ -154,11 +154,17 @@ Status TcpServer::Send(ConnectionId conn_id, std::vector<std::byte> data) {
   if (!running_.load(std::memory_order_acquire)) {
     return Status::Err(ErrorCode::kInvalidArgument, "server is not running");
   }
+  if (data.size() > config_.max_output_buffer_bytes) {
+    return Status::Err(ErrorCode::kResourceExhausted,
+                       "response exceeds per-connection output buffer limit");
+  }
   {
     std::lock_guard<std::mutex> lk(ctrl_mutex_);
-    if (ctrl_queue_.size() >= 4096U) {
+    if (ctrl_queue_.size() >= config_.max_control_queue_size ||
+        ctrl_queue_bytes_ + data.size() > config_.max_control_queue_bytes) {
       return Status::Err(ErrorCode::kResourceExhausted, "server control queue saturated");
     }
+    ctrl_queue_bytes_ += data.size();
     ctrl_queue_.push(ControlCommand{ControlType::kSend, conn_id, std::move(data), true});
   }
   WakeupEventLoop();
@@ -175,6 +181,9 @@ void TcpServer::MarkHandshakeComplete(ConnectionId conn_id) {
   if (!running_.load(std::memory_order_acquire)) return;
   {
     std::lock_guard<std::mutex> lk(ctrl_mutex_);
+    if (ctrl_queue_.size() >= config_.max_control_queue_size) {
+      return;
+    }
     ctrl_queue_.push(ControlCommand{ControlType::kMarkHandshake, conn_id, {}, false});
   }
   WakeupEventLoop();
@@ -209,6 +218,7 @@ void TcpServer::ProcessControlQueue() {
   {
     std::lock_guard<std::mutex> lk(ctrl_mutex_);
     std::swap(local, ctrl_queue_);
+    ctrl_queue_bytes_ = 0;
   }
   while (!local.empty()) {
     ControlCommand cmd = std::move(local.front());

@@ -22,9 +22,9 @@
 - **Loopback-Only Enforcement**: Both `ServerConfig::Validate()` and `ClientConnection::Connect()` (via `SocketHandle::IsPeerLoopback()`) enforce loopback-only TCP (`127.0.0.1`, `::1`, `localhost`).
 - **No TLS**: TLS for non-loopback network transport is not implemented in v0.1.0; remote deployment over untrusted networks is unsupported without an external authenticated/encrypted tunnel.
 
-## 4. Fuzzing & Sanitizer Verification
+## 4. Deterministic Mutational Testing & Sanitizer Verification
 
-Six ASan+UBSan-instrumented mutational fuzz targets live in [tests/fuzz_targets_test.cpp](tests/fuzz_targets_test.cpp) (5,000 seeded mutations per target = 30,000 executions per campaign):
+Six ASan+UBSan-instrumented deterministic mutational test targets live in [tests/fuzz_targets_test.cpp](tests/fuzz_targets_test.cpp) (5,000 seeded mutations per target = 30,000 executions per campaign; deterministic PRNG mutation rather than coverage-guided libFuzzer):
 
 1. SQL parser (`sql::ParseStatements`)
 2. Wire frame and typed payload decoders (`net::FrameDecoder`, `Decode*`)

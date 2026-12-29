@@ -52,17 +52,14 @@ SELECT * FROM users ORDER BY id ASC;
 "
 ```
 
-Run the authenticated loopback server + client:
+Run the authenticated loopback server + client (both binaries prompt securely without echo if password env vars are omitted):
 
 ```bash
-RELTRAN_ADMIN_PASSWORD="StrongPassword#1" ./build/release/reltran_server \
-  --db srv.rtdb --users srv.users --init-admin admin
+./build/release/reltran_server --db srv.rtdb --users srv.users --init-admin admin
 
-RELTRAN_ADMIN_PASSWORD="StrongPassword#1" ./build/release/reltran_server \
-  --host 127.0.0.1 --port 7432 --db srv.rtdb --users srv.users
+./build/release/reltran_server --host 127.0.0.1 --port 7432 --db srv.rtdb --users srv.users
 
-RELTRAN_PASSWORD="StrongPassword#1" ./build/release/reltran_client \
-  --host 127.0.0.1 --port 7432 --user admin
+./build/release/reltran_client --host 127.0.0.1 --port 7432 --user admin
 ```
 
 Run the full 17-step end-to-end demo:
@@ -80,7 +77,7 @@ reltran::client::ClientConfig cfg;
 cfg.host = "127.0.0.1";
 cfg.port = 7432;
 cfg.username = "admin";
-cfg.password = "StrongPassword#1";
+cfg.password = std::getenv("RELTRAN_PASSWORD") ? std::getenv("RELTRAN_PASSWORD") : "";
 
 auto conn = reltran::client::ClientConnection::Connect(cfg);
 auto stmt = reltran::client::ClientPreparedStatement::Prepare(
