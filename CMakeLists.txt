@@ -245,6 +245,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/disk_manager_test.cpp
     tests/durable_commit_test.cpp
     tests/fault_injection_test.cpp
+    tests/fuzz_targets_test.cpp
     tests/heap_catalog_test.cpp
     tests/lock_manager_test.cpp
     tests/mvcc_versions_test.cpp

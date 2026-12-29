@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P7-M4)
+- Added 6 deterministic mutational fuzz targets in `tests/fuzz_targets_test.cpp` (SQL parser, wire protocol decoders, WAL decoders, page/slotted-page/tuple deserializers, credential store parser, and backup manifest parser; 30,000 total fuzz executions per run under ASan+UBSan).
+- Expanded `SECURITY.md` with threat model, trust boundaries, loopback-only transport boundary, fuzzing documentation, and vulnerability reporting guidance.
+
 ### Added (P7-M3)
 - Added `benchmarks/comparative_bench.cpp` (`reltran_comparative_bench`) comparing embedded RelTran-DB against SQLite (`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`) across 1,000-row and 10,000-row datasets, exporting `benchmarks/results/comparative_results.csv` and `comparative_results.json` and updating `docs/BENCHMARKS.md`.
 
