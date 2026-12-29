@@ -47,8 +47,8 @@ Seven phases, 47 milestones.
 ## Phase 6: Networking and Database Ecosystem
 - [x] **P6-M1**: Asynchronous TCP server
 - [x] **P6-M2**: Client-server communication protocol
-- [ ] **P6-M3**: Sessions and worker thread pools *(in progress)*
-- [ ] **P6-M4**: Authentication and authorization
+- [x] **P6-M3**: Sessions and worker thread pools
+- [ ] **P6-M4**: Authentication and authorization *(in progress)*
 - [ ] **P6-M5**: SQL CLI and C++ client SDK
 - [ ] **P6-M6**: Prepared statements
 - [ ] **P6-M7**: Observability and load testing

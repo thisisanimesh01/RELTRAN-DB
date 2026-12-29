@@ -4,6 +4,10 @@ All notable changes to RelTran-DB are documented in this file.
 
 ## [Unreleased]
 
+### Added (P6-M3)
+- Implemented `DatabaseServer` (`db_server.hpp`, `db_server.cpp`) integrating `TcpServer` and `WireProtocol` with `sql::Database` via independent per-connection `sql::Session`s, per-connection request serialization, bounded worker thread pool, bounded work queue, disconnect transaction rollback/lock cleanup, and race-free `ServerMetricsSnapshot`.
+- Wired `reltran_server` (`src/server_main.cpp`) to `DatabaseServer` and added `tests/db_server_test.cpp`.
+
 ### Added (P6-M2)
 - Implemented original versioned binary wire protocol (`wire_protocol.hpp`, `wire_protocol.cpp`) with 20-byte big-endian frame headers, incremental `FrameDecoder` (pre-allocation length bounds), typed `Value`/`NULL` encoding, sanitized error responses, and reserved prepared-statement/cancellation/admin message types.
 - Added `tests/wire_protocol_test.cpp` (round-trips, coalesced/split frames, malformed-input fuzzing, and real TCP socket framing) and `docs/WIRE_PROTOCOL.md`.

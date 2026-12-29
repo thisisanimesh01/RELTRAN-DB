@@ -1,5 +1,5 @@
 #include "reltran/database.hpp"
-#include "reltran/tcp_server.hpp"
+#include "reltran/db_server.hpp"
 #include "reltran/version.hpp"
 
 #include <atomic>
@@ -109,27 +109,11 @@ int main(int argc, char* argv[]) {
     return 1;
   }
 
-  reltran::net::TcpServerCallbacks cbs;
-  reltran::net::TcpServer* server_ptr = nullptr;
-  cbs.on_data = [&server_ptr, allow_dev = cfg.allow_unauthenticated_local_dev](
-                    reltran::net::ConnectionId cid,
-                    const std::vector<std::byte>& in_buf,
-                    std::size_t& consumed) -> bool {
-    if (!allow_dev) {
-      return false;  // Refuse unauthenticated traffic unless explicitly opted in.
-    }
-    consumed = in_buf.size();
-    if (server_ptr != nullptr) {
-      (void)server_ptr->Send(cid, std::vector<std::byte>(in_buf.begin(), in_buf.end()));
-    }
-    return true;
-  };
-
-  reltran::net::TcpServer server(cfg, std::move(cbs));
-  server_ptr = &server;
+  std::shared_ptr<reltran::sql::Database> shared_db(std::move(db_res.value()));
+  reltran::net::DatabaseServer server(shared_db, cfg);
   if (const auto ss = server.Start(); !ss.ok()) {
     std::cerr << "Failed to start server: " << ss.error().message() << '\n';
-    (void)db_res.value()->Close();
+    (void)shared_db->Close();
     return 1;
   }
 
@@ -144,7 +128,6 @@ int main(int argc, char* argv[]) {
   }
 
   server.Stop();
-  server.Wait();
-  (void)db_res.value()->Close();
+  (void)shared_db->Close();
   return 0;
 }

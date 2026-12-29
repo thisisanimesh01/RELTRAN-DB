@@ -66,6 +66,7 @@ add_library(reltran_core STATIC
   src/checksum.cpp
   src/config.cpp
   src/database.cpp
+  src/db_server.cpp
   src/disk_manager.cpp
   src/error.cpp
   src/file_io.cpp
@@ -175,6 +176,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/concurrent_execution_test.cpp
     tests/core_types_test.cpp
     tests/crash_recovery_test.cpp
+    tests/db_server_test.cpp
     tests/deadlock_rollback_test.cpp
     tests/disk_manager_test.cpp
     tests/durable_commit_test.cpp
