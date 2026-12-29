@@ -2,7 +2,11 @@
 
 All notable changes to RelTran-DB are documented in this file.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-29
+
+### Added (P7-M8)
+- Added `docs/PLACEMENT_READINESS.md` with project summary, evidence-backed resume bullets, key trade-offs, code walkthrough, 5/10/20-minute demo outlines, and 42 grounded technical interview Q&As.
+- Synchronized `v0.1.0` release metadata across CMake, CLI, server, SDK, `CHANGELOG.md`, and `docs/ROADMAP.md` (47/47 milestones complete).
 
 ### Added (P7-M7)
 - Completed independent final release audit in `docs/RELEASE_AUDIT.md` (121/121 tests passing across Debug/Release/ASan+UBSan/TSan, 77.4% line / 84.8% function / 39.0% branch GCC 13 coverage, Docker/CMake-install/fuzz/crash-recovery verification, **GO** decision for `v0.1.0`).
