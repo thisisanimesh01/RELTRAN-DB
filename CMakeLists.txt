@@ -132,6 +132,33 @@ target_link_libraries(reltran_server
     reltran_core
 )
 
+add_library(reltran_client_sdk STATIC
+  src/client_sdk.cpp
+)
+
+target_link_libraries(reltran_client_sdk
+  PUBLIC
+    reltran_core
+)
+
+add_executable(reltran_client
+  src/client_main.cpp
+)
+
+target_link_libraries(reltran_client
+  PRIVATE
+    reltran_client_sdk
+)
+
+add_executable(reltran_sdk_example
+  examples/client_sdk_example.cpp
+)
+
+target_link_libraries(reltran_sdk_example
+  PRIVATE
+    reltran_client_sdk
+)
+
 if(RELTRAN_BUILD_BENCHMARKS)
   add_executable(reltran_bench
     benchmarks/storage_bench.cpp
@@ -178,6 +205,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/btree_index_test.cpp
     tests/buffer_pool_test.cpp
     tests/checkpoint_test.cpp
+    tests/client_sdk_test.cpp
     tests/concurrent_execution_test.cpp
     tests/core_types_test.cpp
     tests/crash_recovery_test.cpp
@@ -212,6 +240,7 @@ if(RELTRAN_BUILD_TESTS)
   target_link_libraries(reltran_tests
     PRIVATE
       reltran_core
+      reltran_client_sdk
       GTest::gtest_main
   )
 
