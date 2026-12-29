@@ -284,6 +284,16 @@ int main(int argc, char* argv[]) {
           std::cout << (ps.ok() ? "pong\n" : ps.error().message() + "\n");
           continue;
         }
+        if (t == ".stats") {
+          const auto st = conn.AdminStats();
+          if (st.ok()) {
+            std::cout << st.value() << '\n';
+          } else {
+            std::cerr << "Error [" << reltran::ErrorCodeName(st.error().code())
+                      << "]: " << st.error().message() << '\n';
+          }
+          continue;
+        }
         if (t == ".json on") {
           json_mode = true;
           continue;

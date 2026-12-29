@@ -40,6 +40,7 @@ class ClientConnection {
 
   [[nodiscard]] Result<net::QueryResultPayload> Execute(std::string_view sql);
   Status Ping();
+  [[nodiscard]] Result<std::string> AdminStats();
   void Close() noexcept;
 
   [[nodiscard]] Result<net::PrepareRespPayload> PrepareRaw(std::string_view sql);

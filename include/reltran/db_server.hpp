@@ -28,6 +28,19 @@ struct ServerMetricsSnapshot {
   std::uint64_t failed_requests{0};
   std::uint64_t rejected_overload{0};
   std::uint64_t auth_failures{0};
+  std::uint64_t uptime_ms{0};
+  std::uint64_t total_latency_us{0};
+  std::uint64_t max_latency_us{0};
+  std::uint64_t slow_queries{0};
+  std::uint64_t buffer_pool_hits{0};
+  std::uint64_t buffer_pool_misses{0};
+  std::uint64_t wal_bytes{0};
+  std::uint64_t wal_checkpoint_lsn{0};
+  std::size_t active_transactions{0};
+  std::uint64_t committed_transactions{0};
+  std::uint64_t aborted_transactions{0};
+  std::uint64_t write_conflicts{0};
+  std::uint64_t detected_deadlocks{0};
 };
 
 /// Integrates TcpServer and WireProtocol with sql::Database via per-connection
@@ -70,6 +83,9 @@ class DatabaseServer {
   void HandleConnectionDisconnect(ConnectionId conn_id);
   void WorkerLoop();
   void ProcessSessionFrame(const std::shared_ptr<ClientSession>& session, const WireFrame& frame);
+  void RecordRequestLatency(std::chrono::steady_clock::time_point start,
+                            std::uint64_t req_id,
+                            std::string_view kind);
   void SendError(ConnectionId conn_id, std::uint64_t req_id, ErrorCode code, std::string_view msg);
   void SendFrame(ConnectionId conn_id,
                  WireMessageType type,
@@ -95,6 +111,10 @@ class DatabaseServer {
   std::atomic<std::uint64_t> completed_requests_{0};
   std::atomic<std::uint64_t> failed_requests_{0};
   std::atomic<std::uint64_t> rejected_overload_{0};
+  std::atomic<std::uint64_t> total_latency_us_{0};
+  std::atomic<std::uint64_t> max_latency_us_{0};
+  std::atomic<std::uint64_t> slow_queries_{0};
+  std::chrono::steady_clock::time_point start_time_{std::chrono::steady_clock::now()};
 };
 
 }  // namespace reltran::net

@@ -33,6 +33,7 @@ struct ServerConfig {
   std::chrono::milliseconds idle_timeout{30000};
   std::chrono::milliseconds handshake_timeout{5000};
   std::chrono::milliseconds session_lifetime{3600000};
+  std::chrono::milliseconds slow_query_threshold{0};
   std::size_t worker_threads{4};
   std::size_t max_work_queue_size{512};
 

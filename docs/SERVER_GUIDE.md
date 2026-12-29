@@ -7,9 +7,9 @@ It uses `kqueue` on macOS and `epoll` on Linux with RAII socket ownership (`Sock
 
 ## Default Security Boundary
 
-- Binds to `127.0.0.1:7432` (loopback-only) by default.
-- Non-loopback bind addresses are rejected unless `allow_non_loopback` is explicitly enabled.
-- Before P6-M4 authentication is enabled, unauthenticated SQL/echo traffic requires explicit `--allow-unauthenticated-local-dev` opt-in.
+- Binds to `127.0.0.1:7432` (loopback-only) by default; non-loopback binding is rejected in `ServerConfig::Validate()` because TLS transport encryption is not yet enabled.
+- Authenticated mode uses `--users <path>` (with `--init-admin <user>` reading `RELTRAN_ADMIN_PASSWORD` or prompting interactively without echo). Unauthenticated local dev mode requires explicit `--allow-unauthenticated-local-dev` opt-in.
+- Admin-only observability metrics are exposed via `WireMessageType::kAdminStatsReq` (`ClientConnection::AdminStats()` and `.stats` in `reltran_client`), and slow-query logging (`ServerConfig::slow_query_threshold`) logs request ID, kind, and duration without parameter values or credentials.
 
 ## Running `reltran_server`
 

@@ -54,4 +54,4 @@ SQL Processing ──▶ Query Planner ──▶ Query Executor
 
 ## Current Implementation Status
 
-Only the core build foundation and version reporting (`reltran_core`, `reltran` CLI) are implemented in **P1-M1**. All storage, execution, transaction, recovery, and networking modules are planned for subsequent milestones.
+Phases 1–6 (39/47 milestones) are implemented: storage engine, B+ tree indexing, buffer pool, SQL frontend/planner/executor, MVCC snapshot isolation & locking, WAL/checkpoint/recovery/backup, and loopback TCP server, binary wire protocol, authentication/RBAC, prepared statements, client SDK/CLI, and observability. Phase 7 (profiling, optimization, security audits, cross-platform/release readiness) is pending.

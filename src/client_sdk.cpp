@@ -271,4 +271,21 @@ Status ClientPreparedStatement::Close() {
   return conn_->ClosePreparedRaw(statement_id_);
 }
 
+Result<std::string> ClientConnection::AdminStats() {
+  auto frame = SendAndReceive(net::WireMessageType::kAdminStatsReq, {});
+  if (!frame.ok()) return frame.error();
+  if (frame.value().header.type == net::WireMessageType::kErrorResp) {
+    auto err = net::DecodeErrorResp(frame.value().payload);
+    if (!err.ok()) return err.error();
+    return Result<std::string>::Err(err.value().code, err.value().message);
+  }
+  if (frame.value().header.type != net::WireMessageType::kAdminStatsResp) {
+    return Result<std::string>::Err(ErrorCode::kCorruptedData,
+                                    "unexpected response to admin stats request");
+  }
+  auto resp = net::DecodeAdminStatsResp(frame.value().payload);
+  if (!resp.ok()) return resp.error();
+  return std::move(resp.value().json);
+}
+
 }  // namespace reltran::client

@@ -183,6 +183,15 @@ if(RELTRAN_BUILD_BENCHMARKS)
     PRIVATE
       reltran_core
   )
+
+  add_executable(reltran_server_bench
+    benchmarks/server_bench.cpp
+  )
+  target_link_libraries(reltran_server_bench
+    PRIVATE
+      reltran_core
+      reltran_client_sdk
+  )
 endif()
 
 if(RELTRAN_BUILD_TESTS)
@@ -217,6 +226,7 @@ if(RELTRAN_BUILD_TESTS)
     tests/heap_catalog_test.cpp
     tests/lock_manager_test.cpp
     tests/mvcc_versions_test.cpp
+    tests/observability_soak_test.cpp
     tests/page_manager_test.cpp
     tests/prepared_statement_test.cpp
     tests/query_executor_test.cpp
